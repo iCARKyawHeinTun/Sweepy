@@ -1,6 +1,6 @@
 # Sweepy
 
-A Gmail app for macOS that keeps your inbox free of senders you never want to hear from.
+A mail app for macOS that keeps your inbox free of senders you never want to hear from.
 
 Block a sender once. From then on, their emails leave your inbox as they arrive, wait a few
 days in a Gmail label called **Deleting soon** (in case you change your mind), and then move
