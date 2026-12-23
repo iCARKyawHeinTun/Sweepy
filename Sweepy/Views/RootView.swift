@@ -18,6 +18,7 @@ struct RootView: View {
                 } detail: {
                     VStack(spacing: 0) {
                         StatusBanner()
+                        CaughtSummaryBar()
                         content
                     }
                 }
@@ -103,6 +104,85 @@ struct RootView: View {
     }
 }
 
+/// "12 emails caught since Monday": what Sweepy did while you were away.
+/// Stays until you review or close it, then returns only when something new is caught.
+struct CaughtSummaryBar: View {
+    @EnvironmentObject var model: AppModel
+    @Query private var caught: [CaughtEntity]
+
+    private var fresh: [CaughtEntity] {
+        caught.filter {
+            $0.caughtAt > model.caughtSeenAt && [.pending, .waiting, .deleted].contains($0.status)
+        }
+    }
+
+    var body: some View {
+        let items = fresh
+        let onCaughtScreen = model.section == .deletingSoon || model.section == .log
+        if !items.isEmpty && !onCaughtScreen {
+            let waiting = items.filter(\.isWaiting).count
+            let trashed = items.count - waiting
+            HStack(spacing: 10) {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(items.count == 1 ? "1 email" : "\(items.count) emails") caught \(Self.since(model.caughtSeenAt))")
+                        .fontWeight(.semibold)
+                    Text(detail(items, waiting: waiting, trashed: trashed))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("Review") {
+                    model.reviewSince = model.caughtSeenAt
+                    model.section = waiting > 0 ? .deletingSoon : .log
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button {
+                    model.markCaughtSeen()
+                } label: {
+                    Image(systemName: "xmark").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Hide until Sweepy catches something new")
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.1))
+        }
+    }
+
+    /// "12 in Deleting soon, 2 moved to Trash · from Shop A, News B and 3 more"
+    private func detail(_ items: [CaughtEntity], waiting: Int, trashed: Int) -> String {
+        var parts: [String] = []
+        if waiting > 0 { parts.append("\(waiting) in Deleting soon") }
+        if trashed > 0 { parts.append("\(trashed) moved to Trash") }
+        var counts: [String: Int] = [:]
+        for item in items {
+            counts[item.fromName.isEmpty ? item.fromAddress : item.fromName, default: 0] += 1
+        }
+        let senders = counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
+        var from = senders.prefix(2).joined(separator: ", ")
+        if senders.count > 2 { from += " and \(senders.count - 2) more" }
+        return parts.joined(separator: ", ") + " · from " + from
+    }
+
+    static func since(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return "since \(date.formatted(date: .omitted, time: .shortened))"
+        }
+        if calendar.isDateInYesterday(date) { return "since yesterday" }
+        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
+            return "since \(date.formatted(.dateTime.weekday(.wide)))"
+        }
+        return "since \(date.formatted(.dateTime.day().month(.abbreviated)))"
+    }
+}
+
 /// Shown above every screen when something needs attention.
 struct StatusBanner: View {
     @EnvironmentObject var model: AppModel
@@ -142,30 +222,39 @@ struct StatusBanner: View {
 
 struct ToastView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
+
+    /// A dark bar in both modes, so it stands out from the white or grey window.
+    private var barColor: Color { Color(white: scheme == .dark ? 0.32 : 0.16) }
 
     var body: some View {
         if let toast = model.toast {
             HStack(spacing: 12) {
                 Text(toast.text)
+                    .foregroundStyle(.white)
                 if let undo = toast.undo {
                     Button("Undo") {
                         model.toast = nil
                         undo()
                     }
+                    .buttonStyle(.plain)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color(red: 0.55, green: 0.75, blue: 1.0))
                     .keyboardShortcut("z", modifiers: .command)
                 }
                 Button {
                     model.toast = nil
                 } label: {
                     Image(systemName: "xmark")
+                        .foregroundStyle(.white.opacity(0.7))
                 }
                 .buttonStyle(.plain)
                 .help("Close")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.regularMaterial, in: Capsule())
-            .shadow(radius: 4)
+            .background(barColor, in: Capsule())
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
             .padding(.bottom, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }

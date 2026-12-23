@@ -2,6 +2,32 @@
 
 A mail app for macOS that keeps your inbox free of senders you never want to hear from.
 
+## Sound familiar?
+
+You open your laptop. Coffee in hand, you are ready to work or study. But first, a quick look
+at your email: there are new messages.
+
+Anything important? No.
+
+A shop you bought one thing from three years ago. A newsletter you signed up for without
+noticing. A company whose name you don't even recognise, yet somehow it knows yours.
+
+You click **Unsubscribe**. You have clicked it before. A week later they are back, sometimes
+from a different list of the same company, sometimes from a slightly different address, as if
+nothing happened. And with real spam, clicking Unsubscribe only tells the sender that your
+address works. Blocking tells them nothing.
+
+So you do the responsible thing and keep your inbox tidy. You delete them today. You delete
+them tomorrow. You delete them again the day after, and every single day after that.
+
+**Sweepy is here to end that.**
+
+You block a sender once. From that moment on, their emails disappear from your inbox as they
+arrive, on their own, every day, without you lifting a finger. The next time you open your
+inbox, the senders you blocked are simply not there.
+
+## How it works
+
 Block a sender once. From then on, their emails leave your inbox as they arrive, wait a few
 days in a Gmail label called **Deleting soon** (in case you change your mind), and then move
 to Gmail's Trash. Everything runs on fixed rules on your Mac: no AI, no server, no analytics.
@@ -81,6 +107,10 @@ Whenever Sweepy is open, it puts such emails back in your inbox.
 Every email Sweepy catches is listed in **Log**: date received, date caught, sender, subject,
 a short preview, the rule that caught it, and its status (Waiting, Rescued or Deleted). The
 log stays after the emails are gone. You can search it and export it as a CSV file.
+
+When you open Sweepy, a bar above the inbox sums up what was caught since you last looked
+("14 emails caught since Monday, from Shop A, News B and 3 more"). **Review** shows just those
+emails, so anything blocked by mistake is easy to rescue.
 
 **More**
 

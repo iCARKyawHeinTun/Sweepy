@@ -87,6 +87,7 @@ struct MenuBarContent: View {
 
 struct SweepyCommands: Commands {
     @ObservedObject var accounts: Accounts
+    @AppStorage(MailboxModel.splitKey) private var splitInbox = true
 
     var body: some Commands {
         let model = accounts.current
@@ -99,6 +100,7 @@ struct SweepyCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Toggle("Pause Auto-cleaning", isOn: Binding(get: { model.paused }, set: { model.paused = $0 }))
             Toggle("Dry Run", isOn: Binding(get: { model.dryRun }, set: { model.dryRun = $0 }))
+            Toggle("Split Inbox (New, This Week, Older)", isOn: $splitInbox)
             Divider()
             ForEach(Array((SidebarSection.mailFolders + SidebarSection.sweepy).enumerated()), id: \.element) { index, section in
                 Button(section.title) { model.section = section }

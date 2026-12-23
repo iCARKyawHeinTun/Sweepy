@@ -1,6 +1,23 @@
 import SwiftUI
 import SweepyCore
 
+/// The parts of the inbox: unread mail, read mail from the last 7 days, and older read mail.
+enum InboxPart: String, CaseIterable, Identifiable {
+    case new = "New"
+    case week = "This week"
+    case older = "Older"
+
+    var id: String { rawValue }
+
+    /// Where a read email goes, by its date: today and the 6 days before are "This week".
+    static func forRead(_ date: Date, now: Date = Date()) -> InboxPart {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        if let weekStart = calendar.date(byAdding: .day, value: -6, to: today), date >= weekStart { return .week }
+        return .older
+    }
+}
+
 @MainActor
 final class MailboxModel: ObservableObject {
     let mailbox: Mailbox
@@ -10,6 +27,8 @@ final class MailboxModel: ObservableObject {
     @Published var isLoading = false
     @Published var error: String?
     @Published var nextPage: String?
+    /// Inbox parts that are open. New starts open; the others start closed at every launch.
+    @Published var openParts: Set<InboxPart> = [.new]
     private var loadedSearch = ""
 
     init(mailbox: Mailbox) {
@@ -17,6 +36,35 @@ final class MailboxModel: ObservableObject {
     }
 
     var selected: ThreadSummary? { threads.first { $0.id == selection } }
+
+    /// Settings key: split the inbox into New, This week and Older (on by default).
+    static let splitKey = "splitInbox"
+
+    /// The inbox is split into parts if that setting is on, except while searching.
+    var usesParts: Bool {
+        let split = UserDefaults.standard.object(forKey: Self.splitKey) as? Bool ?? true
+        return split && mailbox.isInbox && search.isEmpty
+    }
+
+    /// Emails you opened stay in New until the list reloads (on refresh, new mail, or coming
+    /// back to the folder); the one still open stays until you pick another.
+    private var keptNew = Set<ThreadSummary.ID>()
+
+    func part(for thread: ThreadSummary) -> InboxPart {
+        thread.unread || keptNew.contains(thread.id) ? .new : InboxPart.forRead(thread.date)
+    }
+
+    /// Call when an email is marked as read because you opened it.
+    func keepInNew(_ id: ThreadSummary.ID) { keptNew.insert(id) }
+
+    /// False for an email inside a closed part.
+    func isShown(_ thread: ThreadSummary) -> Bool {
+        !usesParts || openParts.contains(part(for: thread))
+    }
+
+    func togglePart(_ part: InboxPart) {
+        if openParts.contains(part) { openParts.remove(part) } else { openParts.insert(part) }
+    }
 
     private var loadTask: Task<Void, Never>?
 
@@ -44,6 +92,8 @@ final class MailboxModel: ObservableObject {
             threads = page.threads
             nextPage = page.next
             loadedSearch = search
+            // Read emails leave New now, except the one still open.
+            keptNew = keptNew.filter { $0 == selection }
             error = nil
             if let selection, !threads.contains(where: { $0.id == selection }) { self.selection = nil }
         } catch where error.isCancellation {
@@ -79,11 +129,10 @@ final class MailboxModel: ObservableObject {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads.remove(at: index)
         guard selection == id else { return }
-        if threads.isEmpty {
-            selection = nil
-        } else {
-            selection = threads[min(index, threads.count - 1)].id
-        }
+        // The next shown email below, else the nearest one above; never one in a closed part.
+        let below = threads[index...].first(where: isShown)
+        let above = threads[..<index].last(where: isShown)
+        selection = (below ?? above)?.id
     }
 }
 
@@ -94,6 +143,8 @@ struct MailboxView: View {
     @State private var blockTarget: ThreadSummary?
     @State private var openMessages: [MessageDetail] = []
     @State private var newLabelFor: ThreadSummary?
+    /// Watched so the list redraws as soon as the setting changes.
+    @AppStorage(MailboxModel.splitKey) private var splitInbox = true
 
     init(box: MailboxModel) {
         self.box = box
@@ -143,6 +194,29 @@ struct MailboxView: View {
     }
 
     private var list: some View {
+        VStack(spacing: 0) {
+            if mailbox.isInbox {
+                // Always visible, unlike toolbar buttons that macOS hides in "»" when space runs out.
+                HStack {
+                    Picker("Inbox view", selection: $splitInbox) {
+                        Text("Split").tag(true)
+                        Text("One list").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Split: New, This week and Older. One list: all emails, newest first.")
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                Divider()
+            }
+            mailList
+        }
+    }
+
+    private var mailList: some View {
         List(selection: $box.selection) {
             if mailbox.isSpam || mailbox.isTrash {
                 Text(mailbox.isSpam
@@ -153,10 +227,39 @@ struct MailboxView: View {
             if let error = box.error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            ForEach(visibleThreads) { thread in
-                ThreadRow(thread: thread, showRecipient: mailbox.isSent)
-                    .tag(thread.id)
-                    .contextMenu { contextMenu(for: thread) }
+            if box.usesParts {
+                ForEach(InboxPart.allCases) { part in
+                    let items = visibleThreads.filter { box.part(for: $0) == part }
+                    // New is always shown, so "0" makes clear that nothing is unread.
+                    if !items.isEmpty || part == .new {
+                        Section {
+                            if box.openParts.contains(part) {
+                                ForEach(items) { row($0) }
+                                if items.isEmpty {
+                                    Text("No new emails.")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.vertical, 4)
+                                        .selectionDisabled()
+                                }
+                            }
+                        } header: {
+                            FoldHeader(title: part.rawValue, count: items.count,
+                                       expanded: box.openParts.contains(part),
+                                       toggle: { withAnimation(.easeInOut(duration: 0.15)) { box.togglePart(part) } }) {
+                                if let unread = unreadText(items) {
+                                    Text(unread)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .font(.callout.weight(.semibold))
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            } else {
+                ForEach(visibleThreads) { row($0) }
             }
             if box.nextPage != nil {
                 Button("Load more") { Task { await box.loadMore(model.gmail) } }
@@ -173,10 +276,27 @@ struct MailboxView: View {
         }
     }
 
+    private func row(_ thread: ThreadSummary) -> some View {
+        ThreadRow(thread: thread, showRecipient: mailbox.isSent,
+                  labels: model.labels.filter { thread.labelIds.contains($0.id) && $0.id != mailbox.labelId })
+            .tag(thread.id)
+            .contextMenu { contextMenu(for: thread) }
+    }
+
+    private func unreadText(_ items: [ThreadSummary]) -> String? {
+        let unread = items.filter(\.unread).count
+        return unread == 0 ? nil : "\(unread) unread"
+    }
+
     @ViewBuilder
     private func contextMenu(for thread: ThreadSummary) -> some View {
         if !mailbox.isSent {
             Button("Block \(thread.fromAddress)…") { blockTarget = thread }
+            Button("Copy Sender Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(thread.fromAddress, forType: .string)
+                model.show("Copied \(thread.fromAddress)")
+            }
             Divider()
         }
         if mailbox.isSpam {
@@ -198,12 +318,10 @@ struct MailboxView: View {
     private func labelMenu(for thread: ThreadSummary) -> some View {
         Menu("Label") {
             ForEach(model.labels) { label in
-                let on = thread.labelIds.contains(label.id)
-                Button {
-                    Task { await setLabel(label.id, on: thread, to: !on) }
-                } label: {
-                    if on { Label(label.name, systemImage: "checkmark") } else { Text(label.name) }
-                }
+                // A Toggle shows the standard Mac tick next to labels the email has.
+                Toggle(label.name, isOn: Binding(
+                    get: { thread.labelIds.contains(label.id) },
+                    set: { on in Task { await setLabel(label.id, on: thread, to: on) } }))
             }
             if !model.labels.isEmpty { Divider() }
             Button("New label…") { newLabelFor = thread }
@@ -216,10 +334,14 @@ struct MailboxView: View {
         if let thread = box.selected {
             ThreadReader(thread: thread, messages: $openMessages, includeTrash: mailbox.isTrash,
                          onBlock: { blockTarget = thread },
-                         onReply: { model.compose = .reply($0) })
+                         onReply: { model.compose = .reply($0) },
+                         onClose: { box.selection = nil },
+                         labels: model.labels.filter { thread.labelIds.contains($0.id) },
+                         onRemoveLabel: { id in Task { await setLabel(id, on: thread, to: false) } })
                 .id(thread.id)
                 .task(id: thread.id) {
                     if thread.unread {
+                        box.keepInNew(thread.id)
                         try? await model.gmail.markRead(thread.messageIDs)
                         box.update(thread.id) { $0.unread = false }
                     }
@@ -406,9 +528,38 @@ struct MailboxView: View {
     }
 }
 
+/// A label shown as a small coloured tag, with an optional × to remove it.
+struct LabelTag: View {
+    let label: UserLabel
+    var large = false
+    var onRemove: (() -> Void)?
+
+    var body: some View {
+        let tint = label.color.flatMap(Color.init(hex:)) ?? .secondary
+        HStack(spacing: 3) {
+            Text(label.name).lineLimit(1)
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .help("Remove the label \(label.name)")
+            }
+        }
+        .font((large ? Font.caption : .caption2).weight(.medium))
+        .padding(.horizontal, large ? 8 : 6)
+        .padding(.vertical, large ? 2 : 1)
+        .foregroundStyle(tint)
+        .background(tint.opacity(0.15), in: Capsule())
+        .help(onRemove == nil ? "Label: \(label.name)" : "")
+    }
+}
+
 struct ThreadRow: View {
     let thread: ThreadSummary
     var showRecipient = false
+    /// Your labels on this conversation, shown as small tags.
+    var labels: [UserLabel] = []
 
     private var name: String {
         guard showRecipient else { return thread.fromName }
@@ -418,6 +569,21 @@ struct ThreadRow: View {
 
     private var avatarName: String {
         showRecipient ? String(name.dropFirst(4)) : thread.fromName
+    }
+
+    private var labelTags: some View {
+        HStack(spacing: 4) {
+            ForEach(labels.prefix(3)) { label in
+                LabelTag(label: label)
+            }
+            if labels.count > 3 {
+                Text("+\(labels.count - 3)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .help(labels.dropFirst(3).map(\.name).joined(separator: ", "))
+            }
+        }
+        .padding(.top, 1)
     }
 
     var body: some View {
@@ -463,6 +629,7 @@ struct ThreadRow: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+                if !labels.isEmpty { labelTags }
             }
         }
         .padding(.vertical, 6)

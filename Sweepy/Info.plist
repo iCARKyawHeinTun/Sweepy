@@ -24,6 +24,11 @@
 	<string>$(GOOGLE_CLIENT_ID)</string>
 	<key>GoogleClientSecret</key>
 	<string>$(GOOGLE_CLIENT_SECRET)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>

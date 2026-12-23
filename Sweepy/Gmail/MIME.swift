@@ -32,6 +32,30 @@ enum MIME {
         for child in part.parts ?? [] { collectBodies(child, html: &html, plain: &plain) }
     }
 
+    struct InlineImage {
+        var contentID: String
+        var mimeType: String
+        var data: String?
+        var attachmentID: String?
+    }
+
+    /// Image parts that carry a Content-ID, so the HTML can show them as "cid:…".
+    /// Very large ones (over 5 MB) are skipped.
+    static func inlineImageParts(_ part: GPart) -> [InlineImage] {
+        var found: [InlineImage] = []
+        let type = (part.mimeType ?? "").lowercased()
+        if type.hasPrefix("image/"), (part.body?.size ?? 0) < 5_000_000,
+           let header = part.headers?.first(where: { $0.name.caseInsensitiveCompare("Content-ID") == .orderedSame }) {
+            let id = header.value.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+            if !id.isEmpty {
+                found.append(InlineImage(contentID: id, mimeType: type,
+                                         data: part.body?.data, attachmentID: part.body?.attachmentId))
+            }
+        }
+        for child in part.parts ?? [] { found += inlineImageParts(child) }
+        return found
+    }
+
     static func decodeBase64URL(_ text: String) -> String? {
         var base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while base64.count % 4 != 0 { base64 += "=" }
@@ -110,12 +134,18 @@ enum MIME {
           body { font: 14px -apple-system, sans-serif; margin: 16px; word-wrap: break-word; }
           \(message.html == nil ? "" : "html { background: #fff; color: #000; }")
           pre { white-space: pre-wrap; font: 14px -apple-system, sans-serif; }
-          img { max-width: 100%; height: auto; }
+          img { max-width: 100%; }
+          /* Keep the shape when a picture is narrowed, but respect a height the email
+             sets on its own: small logos often have only a height. */
+          img[width], img:not([height]) { height: auto; }
         </style></head><body>
         """
         let content: String
         if let html = message.html {
-            content = html
+            // Links like "//cdn.example.com/logo.png" leave out https; the page has no
+            // web address of its own, so fill it in or the picture can't load.
+            content = html.replacingOccurrences(of: #"(?i)(src\s*=\s*["']?)//"#, with: "$1https://",
+                                                options: .regularExpression)
         } else {
             let text = (message.plainText ?? message.snippet)
                 .replacingOccurrences(of: "&", with: "&amp;")
@@ -128,8 +158,9 @@ enum MIME {
 
     /// True if the email's HTML refers to remote images (so the "Load images" bar is useful).
     static func hasRemoteImages(_ message: MessageDetail) -> Bool {
-        guard let html = message.html?.lowercased() else { return false }
-        return html.contains("src=\"http") || html.contains("src='http") || html.contains("url(http")
-            || html.contains("src=http")
+        guard let html = message.html else { return false }
+        // src, srcset or background pointing to the web, or a CSS url(...) that does.
+        let pattern = #"(?i)((src|srcset|background)\s*=\s*["']?\s*(https?:)?//)|(url\(\s*["']?\s*(https?:)?//)"#
+        return html.range(of: pattern, options: .regularExpression) != nil
     }
 }

@@ -10,20 +10,49 @@ struct ThreadReader: View {
     var includeTrash = false
     var onBlock: () -> Void
     var onReply: (MessageDetail) -> Void
+    var onClose: () -> Void = {}
+    /// Your labels on this conversation, shown under the subject.
+    var labels: [UserLabel] = []
+    var onRemoveLabel: ((String) -> Void)?
 
     @State private var shownID: String?
     @State private var loadImages = false
     @State private var error: String?
     @State private var loading = true
+    @State private var hoveredLink: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
-                .font(.title2.weight(.bold))
-                .textSelection(.enabled)
+            HStack(alignment: .firstTextBaseline) {
+                Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
+                    .font(.title2.weight(.bold))
+                    .textSelection(.enabled)
+                Spacer(minLength: 12)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(.quaternary, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Close this email (Esc)")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, labels.isEmpty ? 10 : 6)
+
+            if !labels.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(labels) { label in
+                        LabelTag(label: label, large: true,
+                                 onRemove: onRemoveLabel.map { remove in { remove(label.id) } })
+                    }
+                }
                 .padding(.horizontal, 20)
-                .padding(.top, 18)
                 .padding(.bottom, 10)
+            }
 
             if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,7 +83,12 @@ struct ThreadReader: View {
                     if MIME.hasRemoteImages(message) {
                         imageBar(message, showing: showImages, remembered: remembered)
                     }
-                    MailWebView(html: MIME.readerHTML(for: message, loadRemoteImages: showImages))
+                    MailWebView(html: MIME.readerHTML(for: message, loadRemoteImages: showImages),
+                                alwaysLight: message.html != nil,
+                                onHoverLink: { hoveredLink = $0 })
+                        .overlay(alignment: .bottomLeading) {
+                            if let hoveredLink { linkBar(hoveredLink) }
+                        }
                 }
             }
         }
@@ -71,6 +105,22 @@ struct ThreadReader: View {
             }
             loading = false
         }
+    }
+
+    /// The address of the link under the pointer, like the status bar in Safari.
+    private func linkBar(_ link: String) -> some View {
+        let shown = link.lowercased().hasPrefix("mailto:") ? String(link.dropFirst(7)) : link
+        return Text(shown)
+            .font(.caption)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(white: 0.2).opacity(0.92), in: RoundedRectangle(cornerRadius: 5))
+            .padding(6)
+            .frame(maxWidth: 600, alignment: .leading)
+            .allowsHitTesting(false)
     }
 
     /// "Load images" choices, or a note that images load automatically for this sender.
@@ -109,28 +159,50 @@ struct ThreadReader: View {
         }
     }
 
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        model.show("Copied \(text)")
+    }
+
     private func header(_ message: MessageDetail, compact: Bool) -> some View {
         HStack(alignment: compact ? .center : .top, spacing: 10) {
             SenderAvatar(name: message.fromName, address: message.fromAddress, size: compact ? 26 : 38)
             // Name and address keep one line each and shorten with "…" in a narrow pane.
             VStack(alignment: .leading, spacing: 2) {
-                Text(message.fromName.isEmpty ? message.fromAddress : message.fromName)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                    .contextMenu {
-                        Button("Block \(message.fromAddress)…", action: onBlock)
-                        Button("Copy address") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.fromAddress, forType: .string)
-                        }
+                HStack(spacing: 4) {
+                    Text(message.fromName.isEmpty ? message.fromAddress : message.fromName)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        // Not selectable: selection would replace Sweepy's right-click menu.
+                }
+                .contextMenu {
+                    Button("Block \(message.fromAddress)…", action: onBlock)
+                    Divider()
+                    if !message.fromName.isEmpty {
+                        Button("Copy Name") { copy(message.fromName) }
                     }
+                    Button("Copy Address") { copy(message.fromAddress) }
+                    if !message.fromName.isEmpty {
+                        Button("Copy Name and Address") { copy("\(message.fromName) <\(message.fromAddress)>") }
+                    }
+                }
                 if compact {
                     Text(message.snippet).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                 } else {
-                    Text(message.fromAddress)
-                        .foregroundStyle(.secondary).font(.callout)
-                        .lineLimit(1).truncationMode(.middle)
-                        .textSelection(.enabled)
+                    HStack(spacing: 4) {
+                        Text(message.fromAddress)
+                            .foregroundStyle(.secondary).font(.callout)
+                            .lineLimit(1).truncationMode(.middle)
+                            .textSelection(.enabled)
+                        Button { copy(message.fromAddress) } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Copy \(message.fromAddress)")
+                    }
                     if !message.to.isEmpty {
                         Text("To: \(message.to)").foregroundStyle(.secondary).font(.caption).lineLimit(1)
                     }
@@ -165,31 +237,73 @@ struct ThreadReader: View {
     }
 }
 
-/// A web view with JavaScript off. Remote content is blocked by the page's security policy
-/// (see MIME.readerHTML); clicked links open in the normal browser.
+/// A web view with the email's own JavaScript off. Remote content is blocked by the page's
+/// security policy (see MIME.readerHTML); clicked links open in the normal browser.
 struct MailWebView: NSViewRepresentable {
     let html: String
+    /// Formatted emails are shown on white, like in Gmail. Their dark-mode styles
+    /// (often white logos) must then stay off, or those logos vanish on white.
+    var alwaysLight = false
+    /// Called with the address of the link under the pointer, or nil when there is none.
+    var onHoverLink: (String?) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Sweepy's own small script, kept apart from the email (which can't run scripts).
+    /// It only reports which link the pointer is over; it loads nothing.
+    private static let hoverScript = """
+    document.addEventListener('mouseover', function (e) {
+      var a = e.target.closest ? e.target.closest('a[href]') : null;
+      window.webkit.messageHandlers.hoverLink.postMessage(a ? a.href : '');
+    });
+    document.addEventListener('mouseleave', function () {
+      window.webkit.messageHandlers.hoverLink.postMessage('');
+    });
+    """
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
+        let controller = configuration.userContentController
+        controller.addUserScript(WKUserScript(source: Self.hoverScript, injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true, in: .defaultClient))
+        controller.add(WeakHandler(context.coordinator), contentWorld: .defaultClient, name: "hoverLink")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
         return view
     }
 
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.onHoverLink = onHoverLink
+        view.appearance = alwaysLight ? NSAppearance(named: .aqua) : nil
         guard context.coordinator.lastHTML != html else { return }
         context.coordinator.lastHTML = html
         view.loadHTMLString(html, baseURL: nil)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    /// Lets the web view hold the coordinator without keeping it alive forever.
+    final class WeakHandler: NSObject, WKScriptMessageHandler {
+        weak var target: Coordinator?
+        init(_ target: Coordinator) { self.target = target }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            target?.userContentController(controller, didReceive: message)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var lastHTML: String?
+        var onHoverLink: (String?) -> Void = { _ in }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            let link = (message.body as? String) ?? ""
+            onHoverLink(link.isEmpty ? nil : link)
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

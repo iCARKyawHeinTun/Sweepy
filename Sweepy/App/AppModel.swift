@@ -72,6 +72,10 @@ final class AppModel: ObservableObject, Identifiable {
     let cleaner: Cleaner
 
     @Published var section: SidebarSection = .inbox
+    /// When you last looked at what Sweepy caught; newer catches are summed up in a bar.
+    @Published private(set) var caughtSeenAt: Date = .distantPast
+    /// Set by the bar's Review button: Deleting soon then shows only emails caught after this.
+    @Published var reviewSince: Date?
     /// Your Gmail labels, shown in the sidebar.
     @Published private(set) var labels: [UserLabel] = []
     /// The compose window to show (new email, reply or draft).
@@ -164,6 +168,19 @@ final class AppModel: ObservableObject, Identifiable {
         filtersTrash = store.settings.filtersTrash
         holdDays = Self.holdChoices.contains(store.settings.holdDays) ? store.settings.holdDays : 7
         cleaner.timer = HoldTimer(holdDays: holdDays)
+        if let seen = UserDefaults.standard.object(forKey: caughtSeenKey) as? Date {
+            caughtSeenAt = seen
+        } else {
+            markCaughtSeen() // first start: nothing counts as new yet
+        }
+    }
+
+    private var caughtSeenKey: String { "caughtSeenAt.\(id)" }
+
+    /// Hides the "caught since" bar until Sweepy catches something new.
+    func markCaughtSeen() {
+        caughtSeenAt = Date()
+        UserDefaults.standard.set(caughtSeenAt, forKey: caughtSeenKey)
     }
 
     /// The database file for an added account; nil for the first account (the original file).

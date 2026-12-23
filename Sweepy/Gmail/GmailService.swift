@@ -320,14 +320,39 @@ final class GmailService: MailService {
         let thread: GThread = try await api.call(.get, "threads/\(id)", query: [
             URLQueryItem(name: "format", value: "full"),
         ])
-        let messages = (thread.messages ?? [])
-            .filter { includeTrash || !($0.labelIds ?? []).contains(GmailLabel.trash) }
-            .map(MIME.detail)
+        var messages: [MessageDetail] = []
+        for message in (thread.messages ?? []) where includeTrash || !(message.labelIds ?? []).contains(GmailLabel.trash) {
+            var detail = MIME.detail(message)
+            await embedInlineImages(of: message, into: &detail)
+            messages.append(detail)
+        }
         if !version.isEmpty {
             if messageCache.count > 200 { messageCache.removeAll() }
             messageCache[key] = (version, messages)
         }
         return messages
+    }
+
+    /// Pictures stored inside the email (such as icons in a signature) are referred to
+    /// as "cid:…". They come from Gmail like the rest of the email, so they are put
+    /// straight into the page and show without "Load images".
+    private func embedInlineImages(of message: GMessage, into detail: inout MessageDetail) async {
+        guard var html = detail.html, html.range(of: "cid:", options: .caseInsensitive) != nil,
+              let payload = message.payload else { return }
+        for part in MIME.inlineImageParts(payload) {
+            guard html.contains("cid:\(part.contentID)") else { continue }
+            var data = part.data
+            if data == nil, let attachmentID = part.attachmentID {
+                let attachment: GBody? = try? await api.call(
+                    .get, "messages/\(message.id)/attachments/\(attachmentID)")
+                data = attachment?.data
+            }
+            guard let data else { continue }
+            let base64 = data.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            html = html.replacingOccurrences(of: "cid:\(part.contentID)",
+                                             with: "data:\(part.mimeType);base64,\(base64)")
+        }
+        detail.html = html
     }
 
     // MARK: Labels
@@ -449,9 +474,12 @@ final class GmailService: MailService {
         return newID
     }
 
-    func sendDraft(id: String) async throws {
+    /// Sends a draft and returns the id of the sent email.
+    @discardableResult
+    func sendDraft(id: String) async throws -> String {
         struct Body: Encodable { var id: String }
-        let _: GMessage = try await api.call(.post, "drafts/send", body: Body(id: id), repeatable: false)
+        let sent: GMessage = try await api.call(.post, "drafts/send", body: Body(id: id), repeatable: false)
+        return sent.id
     }
 
     /// Discards a draft (drafts have no Trash in Gmail).
@@ -496,10 +524,13 @@ final class GmailService: MailService {
         return !ids.isEmpty
     }
 
-    func send(raw: String, threadId: String?) async throws {
+    /// Sends an email and returns the id of the sent email.
+    @discardableResult
+    func send(raw: String, threadId: String?) async throws -> String {
         struct Send: Encodable { var raw: String; var threadId: String? }
-        let _: GEmpty = try await api.call(.post, "messages/send",
-                                           body: Send(raw: raw, threadId: threadId), repeatable: false)
+        let sent: GMessage = try await api.call(.post, "messages/send",
+                                                body: Send(raw: raw, threadId: threadId), repeatable: false)
+        return sent.id
     }
 
     nonisolated static func displayName(_ fromHeader: String) -> String {

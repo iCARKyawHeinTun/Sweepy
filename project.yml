@@ -29,6 +29,9 @@ targets:
         LSMinimumSystemVersion: "14.0"
         GoogleClientID: $(GOOGLE_CLIENT_ID)
         GoogleClientSecret: $(GOOGLE_CLIENT_SECRET)
+        # Some emails still link pictures over plain http; allow that in the email view only.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
     entitlements:
       path: Sweepy/Sweepy.entitlements
       properties:

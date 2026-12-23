@@ -120,6 +120,7 @@ struct SettingsView: View {
     @State private var confirmRemove = false
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
+    @AppStorage(MailboxModel.splitKey) private var splitInbox = true
 
     var body: some View {
         Form {
@@ -166,6 +167,10 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("App") {
+                Picker("Inbox", selection: $splitInbox) {
+                    Text("Split: New, This week, Older").tag(true)
+                    Text("One list").tag(false)
+                }
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                 }

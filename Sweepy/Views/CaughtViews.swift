@@ -129,9 +129,14 @@ struct DeletingSoonView: View {
 
     private var waiting: [CaughtRecord] { all.filter(\.isWaiting).map(\.record) }
 
+    /// From the "caught since" bar: show only the emails caught after this.
+    @State private var onlySince: Date?
+
     private var shown: [CaughtRecord] {
         let s = search.trimmingCharacters(in: .whitespaces)
-        return s.isEmpty ? waiting : waiting.filter { $0.matches(s) }
+        var list = s.isEmpty ? waiting : waiting.filter { $0.matches(s) }
+        if let onlySince { list = list.filter { $0.caughtAt > onlySince } }
+        return list
     }
 
     private var groups: [RecordGroup] {
@@ -172,6 +177,18 @@ struct DeletingSoonView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if let onlySince {
+                HStack {
+                    Text("Showing \(shown.count == 1 ? "1 email" : "\(shown.count) emails") caught \(CaughtSummaryBar.since(onlySince))")
+                    Spacer()
+                    Button("Show all") { self.onlySince = nil }
+                }
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.1))
+                Divider()
+            }
             List(selection: $selection) {
                 ForEach(groups) { group in
                     Section {
@@ -216,6 +233,12 @@ struct DeletingSoonView: View {
             }
         }
         .navigationTitle("Deleting soon")
+        .onAppear {
+            // Opening this screen counts as having looked at what was caught.
+            onlySince = model.reviewSince
+            model.reviewSince = nil
+            model.markCaughtSeen()
+        }
     }
 
     private var header: some View {
@@ -419,6 +442,10 @@ struct LogView: View {
             }
         }
         .navigationTitle("Log")
+        .onAppear {
+            model.reviewSince = nil
+            model.markCaughtSeen()
+        }
     }
 
     private var header: some View {
