@@ -225,7 +225,7 @@ struct MailboxView: View {
                     }
                 }
         } else {
-            ContentUnavailableView("No email selected", systemImage: "envelope")
+            NothingSelectedView(count: visibleThreads.count, folder: mailbox.name)
         }
     }
 
@@ -416,35 +416,56 @@ struct ThreadRow: View {
         return "To: " + GmailService.displayName(first)
     }
 
+    private var avatarName: String {
+        showRecipient ? String(name.dropFirst(4)) : thread.fromName
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(thread.unread ? Color.accentColor : .clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
-                .accessibilityLabel(thread.unread ? "Unread" : "")
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
+        HStack(alignment: .top, spacing: 10) {
+            SenderAvatar(name: avatarName, address: showRecipient ? avatarName : thread.fromAddress, size: 32)
+                .overlay(alignment: .topLeading) {
+                    if thread.unread {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(.background, lineWidth: 2))
+                            .offset(x: -3, y: -2)
+                            .accessibilityLabel("Unread")
+                    }
+                }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
                     Text(name)
-                        .fontWeight(thread.unread ? .bold : .regular)
+                        .font(.body.weight(thread.unread ? .bold : .medium))
                         .lineLimit(1)
                     if thread.messageCount > 1 {
-                        Text("\(thread.messageCount)").foregroundStyle(.secondary).font(.caption)
+                        Text("\(thread.messageCount)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.quaternary, in: Capsule())
                     }
-                    Spacer()
-                    if thread.starred { Image(systemName: "star.fill").foregroundStyle(.yellow).font(.caption) }
-                    Text(Self.format(thread.date)).foregroundStyle(.secondary).font(.caption)
+                    Spacer(minLength: 4)
+                    if thread.starred {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow).font(.caption2)
+                    }
+                    Text(Self.format(thread.date))
+                        .font(.caption)
+                        .foregroundStyle(thread.unread ? Color.accentColor : .secondary)
+                        .monospacedDigit()
                 }
-                Text(thread.subject)
-                    .fontWeight(thread.unread ? .semibold : .regular)
+                Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
+                    .font(.callout.weight(thread.unread ? .semibold : .regular))
+                    .foregroundStyle(thread.unread ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.85)))
                     .lineLimit(1)
                 Text(thread.snippet)
-                    .foregroundStyle(.secondary)
                     .font(.callout)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 6)
     }
 
     static func format(_ date: Date) -> String {
@@ -453,6 +474,44 @@ struct ThreadRow: View {
             return date.formatted(.dateTime.month(.abbreviated).day())
         }
         return date.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+/// The reading pane before an email is picked.
+struct NothingSelectedView: View {
+    let count: Int
+    let folder: String
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 72, height: 72)
+                .opacity(0.9)
+            Text(count == 0 ? "Nothing here" : "\(count) \(count == 1 ? "conversation" : "conversations") in \(folder)")
+                .font(.title3.weight(.semibold))
+            Text("Select an email to read it.")
+                .foregroundStyle(.secondary)
+            HStack(spacing: 18) {
+                shortcut("⌘⌫", "Trash")
+                shortcut("⌘E", "Archive")
+                shortcut("⇧⌘B", "Block sender")
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+    }
+
+    private func shortcut(_ keys: String, _ action: String) -> some View {
+        HStack(spacing: 6) {
+            Text(keys)
+                .font(.caption.monospaced().weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+            Text(action).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

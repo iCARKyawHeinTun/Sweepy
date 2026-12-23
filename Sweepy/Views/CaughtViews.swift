@@ -296,7 +296,9 @@ private struct DeletingRow: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text("Caught \(record.caughtAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Rescue", action: onRescue)
+                Button(action: onRescue) { Label("Rescue", systemImage: "arrow.uturn.backward") }
+                    .buttonStyle(.bordered)
+                    .tint(.accentColor)
                     .controlSize(.small)
                     .help("Move back to the inbox; it will never be caught again")
             }

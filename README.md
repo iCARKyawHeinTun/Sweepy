@@ -10,6 +10,14 @@ Your mail only travels between your Mac and Google.
 Sweepy is also a complete mail app: Inbox, Starred, Sent, Drafts, Spam, Trash and your Gmail
 labels, with reading, replying, archiving, starring and search.
 
+![Blocking a sender: only this address, or the whole domain](docs/screenshots/block-window.png)
+
+| Deleting soon | Block list | Log |
+| --- | --- | --- |
+| ![Blocked mail waiting before it moves to Trash, grouped by sender](docs/screenshots/deleting-soon.png) | ![The block list, with Gmail filters in step](docs/screenshots/block-list.png) | ![The log of every caught email](docs/screenshots/log.png) |
+
+<sub>Screenshots from a real inbox. Personal details are blurred, and the Block window shows an example sender.</sub>
+
 - [What Sweepy does](#what-sweepy-does)
 - [Before you start](#before-you-start)
 - [Install](#install) (about 30 minutes, once)

@@ -18,11 +18,12 @@ struct ThreadReader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(thread.subject)
-                .font(.title2.bold())
+            Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
+                .font(.title2.weight(.bold))
                 .textSelection(.enabled)
-                .padding([.horizontal, .top])
-                .padding(.bottom, 8)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
 
             if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,9 +110,13 @@ struct ThreadReader: View {
     }
 
     private func header(_ message: MessageDetail, compact: Bool) -> some View {
-        HStack(alignment: .top) {
+        HStack(alignment: compact ? .center : .top, spacing: 10) {
+            SenderAvatar(name: message.fromName, address: message.fromAddress, size: compact ? 26 : 38)
+            // Name and address keep one line each and shorten with "…" in a narrow pane.
             VStack(alignment: .leading, spacing: 2) {
-                Text(message.fromName).fontWeight(.semibold)
+                Text(message.fromName.isEmpty ? message.fromAddress : message.fromName)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
                     .contextMenu {
                         Button("Block \(message.fromAddress)…", action: onBlock)
                         Button("Copy address") {
@@ -122,23 +127,39 @@ struct ThreadReader: View {
                 if compact {
                     Text(message.snippet).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                 } else {
-                    Text(message.fromAddress).foregroundStyle(.secondary).font(.callout).textSelection(.enabled)
+                    Text(message.fromAddress)
+                        .foregroundStyle(.secondary).font(.callout)
+                        .lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
                     if !message.to.isEmpty {
                         Text("To: \(message.to)").foregroundStyle(.secondary).font(.caption).lineLimit(1)
                     }
                 }
             }
-            Spacer()
-            Text(message.date.formatted(date: .abbreviated, time: .shortened))
-                .foregroundStyle(.secondary).font(.caption)
-            if !compact {
-                Button { onReply(message) } label: { Image(systemName: "arrowshape.turn.up.left") }
-                    .buttonStyle(.borderless).help("Reply")
-                Button(action: onBlock) { Label("Block", systemImage: "hand.raised") }
-                    .buttonStyle(.borderless).help("Block this sender")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
+            // Date on top, buttons below it; both keep their full size.
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message.date.formatted(date: .abbreviated, time: .shortened))
+                    .foregroundStyle(.secondary).font(.caption)
+                    .lineLimit(1)
+                    .fixedSize()
+                if !compact {
+                    HStack(spacing: 6) {
+                        Button { onReply(message) } label: {
+                            Label("Reply", systemImage: "arrowshape.turn.up.left")
+                        }
+                        .help("Reply (⌘R)")
+                        Button(action: onBlock) { Label("Block", systemImage: "hand.raised") }
+                            .help("Block this sender (⇧⌘B)")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 20)
         .padding(.vertical, compact ? 6 : 10)
         .contentShape(Rectangle())
     }

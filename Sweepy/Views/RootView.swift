@@ -177,26 +177,31 @@ struct AccountMenu: View {
     @EnvironmentObject var accounts: Accounts
 
     var body: some View {
-        Menu {
-            ForEach(Array(accounts.all.enumerated()), id: \.element.id) { index, model in
-                Button {
-                    accounts.select(model)
-                } label: {
-                    if model === accounts.current {
-                        Label(model.accountEmail ?? "New account", systemImage: "checkmark")
-                    } else {
-                        Text(model.accountEmail ?? "New account")
+        let email = accounts.current.accountEmail ?? "New account"
+        HStack(spacing: 8) {
+            SenderAvatar(name: "", address: email, size: 22)
+            Menu {
+                ForEach(Array(accounts.all.enumerated()), id: \.element.id) { index, model in
+                    Button {
+                        accounts.select(model)
+                    } label: {
+                        if model === accounts.current {
+                            Label(model.accountEmail ?? "New account", systemImage: "checkmark")
+                        } else {
+                            Text(model.accountEmail ?? "New account")
+                        }
                     }
                 }
+                Divider()
+                Button("Add Gmail account…") { accounts.addAccount() }
+            } label: {
+                Text(email)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            Divider()
-            Button("Add Gmail account…") { accounts.addAccount() }
-        } label: {
-            Label(accounts.current.accountEmail ?? "New account", systemImage: "person.crop.circle")
-                .lineLimit(1)
-                .truncationMode(.middle)
+            .menuStyle(.borderlessButton)
         }
-        .menuStyle(.borderlessButton)
         .help("Switch Gmail account (⌃⌘1, ⌃⌘2, …) or add one")
     }
 }
