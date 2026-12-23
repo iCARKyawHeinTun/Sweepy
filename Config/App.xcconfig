@@ -1,0 +1,12 @@
+// Build settings shared by Debug and Release.
+// Your own values live in Secrets.xcconfig, which git ignores. Copy Secrets.example.xcconfig to start.
+
+// Default: sign locally, no Apple account needed. Secrets.xcconfig may override this.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+GOOGLE_CLIENT_ID =
+GOOGLE_CLIENT_SECRET =
+
+#include? "Secrets.xcconfig"
