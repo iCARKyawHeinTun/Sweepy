@@ -25,7 +25,6 @@ labels, with reading, replying, archiving, starring and search.
 - [Problems and answers](#problems-and-answers)
 - [Updating and removing Sweepy](#updating-and-removing-sweepy)
 - [For developers](#for-developers)
-- [How Sweepy was made](#how-sweepy-was-made)
 - [License](#license)
 
 ---
@@ -379,13 +378,6 @@ swift test
 
 To work in Xcode: `xcodegen generate`, then `open Sweepy.xcodeproj` and press ⌘R. Run
 `xcodegen generate` again after adding files.
-
----
-
-## How Sweepy was made
-
-Sweepy was designed and tested by me and written with the help of Claude, an AI assistant by
-Anthropic. I decided what it does and how it behaves, and I use it every day on my own Gmail.
 
 ---
 
