@@ -1,9 +1,11 @@
 import SwiftUI
 import SweepyCore
 
-/// The parts of the inbox: unread mail, read mail from the last 7 days, and older read mail.
+/// The parts of the inbox: new (unread from the last 7 days), older unread mail,
+/// read mail from the last 7 days, and older read mail.
 enum InboxPart: String, CaseIterable, Identifiable {
     case new = "New"
+    case unread = "Unread"
     case week = "This week"
     case older = "Older"
 
@@ -30,6 +32,7 @@ final class MailboxModel: ObservableObject {
     /// Inbox parts that are open. New starts open; the others start closed at every launch.
     @Published var openParts: Set<InboxPart> = [.new]
     private var loadedSearch = ""
+    private var loadedOnce = false
 
     /// Where this folder's last list is saved (see AppModel.listCacheFolder).
     private let cacheURL: URL?
@@ -71,7 +74,11 @@ final class MailboxModel: ObservableObject {
     private var keptNew = Set<ThreadSummary.ID>()
 
     func part(for thread: ThreadSummary) -> InboxPart {
-        thread.unread || keptNew.contains(thread.id) ? .new : InboxPart.forRead(thread.date)
+        let byDate = InboxPart.forRead(thread.date)
+        guard thread.unread || keptNew.contains(thread.id) else { return byDate }
+        // Unread: New if it arrived this week, else the Unread part (so "Load more" never
+        // fills New with old emails).
+        return byDate == .week ? .new : .unread
     }
 
     /// Call when an email is marked as read because you opened it.
@@ -109,9 +116,20 @@ final class MailboxModel: ObservableObject {
         defer { isLoading = false }
         do {
             let page = try await gmail.threads(in: mailbox, search: search, pageToken: nil)
-            threads = page.threads
-            nextPage = page.next
+            if loadedOnce, search == loadedSearch, nextPage != nil || threads.count > page.threads.count,
+               let oldest = page.threads.last?.date {
+                // A refresh (not a new search): update the newest emails, and keep the older ones
+                // you loaded with "Load more" instead of dropping them.
+                let fresh = Set(page.threads.map(\.id))
+                let older = threads.filter { !fresh.contains($0.id) && $0.date < oldest }
+                threads = page.threads + older
+                if older.isEmpty { nextPage = page.next }
+            } else {
+                threads = page.threads
+                nextPage = page.next
+            }
             loadedSearch = search
+            loadedOnce = true // the saved list from the last start is replaced the first time
             // Read emails leave New now, except the one still open.
             keptNew = keptNew.filter { $0 == selection }
             error = nil
