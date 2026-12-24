@@ -33,6 +33,10 @@ final class MailboxModel: ObservableObject {
     @Published var openParts: Set<InboxPart> = [.new]
     private var loadedSearch = ""
     private var loadedOnce = false
+    /// Next batch of the Unread part's own search (older unread inbox emails), if any.
+    @Published var unreadNext: String?
+    /// Emails that are in the list only because of that search (not loaded otherwise).
+    private var unreadOnly = Set<ThreadSummary.ID>()
 
     /// Where this folder's last list is saved (see AppModel.listCacheFolder).
     private let cacheURL: URL?
@@ -115,6 +119,7 @@ final class MailboxModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
+            if !loadedOnce { gmail.rememberSummaries(threads, labelId: mailbox.labelId) }
             let page = try await gmail.threads(in: mailbox, search: search, pageToken: nil)
             if loadedOnce, search == loadedSearch, nextPage != nil || threads.count > page.threads.count,
                let oldest = page.threads.last?.date {
@@ -124,6 +129,16 @@ final class MailboxModel: ObservableObject {
                 let older = threads.filter { !fresh.contains($0.id) && $0.date < oldest }
                 threads = page.threads + older
                 if older.isEmpty { nextPage = page.next }
+            } else if !loadedOnce, usesParts {
+                // First load after start: keep the saved Unread emails until Unread's own search
+                // below has checked them, so that part doesn't vanish and come back.
+                let fresh = Set(page.threads.map(\.id))
+                let keep = threads.filter {
+                    !fresh.contains($0.id) && $0.unread && InboxPart.forRead($0.date) == .older
+                }
+                threads = page.threads + keep
+                unreadOnly = Set(keep.map(\.id))
+                nextPage = page.next
             } else {
                 threads = page.threads
                 nextPage = page.next
@@ -133,6 +148,7 @@ final class MailboxModel: ObservableObject {
             // Read emails leave New now, except the one still open.
             keptNew = keptNew.filter { $0 == selection }
             error = nil
+            if usesParts { try await loadUnread(gmail) }
             if let selection, !threads.contains(where: { $0.id == selection }) { self.selection = nil }
             saveList()
         } catch where error.isCancellation {
@@ -150,11 +166,58 @@ final class MailboxModel: ObservableObject {
             let page = try await gmail.threads(in: mailbox, search: loadedSearch, pageToken: nextPage)
             let known = Set(threads.map(\.id))
             threads += page.threads.filter { !known.contains($0.id) }
+            unreadOnly.subtract(page.threads.map(\.id)) // now loaded the normal way too
+            threads.sort { $0.date > $1.date }
             self.nextPage = page.next
         } catch where error.isCancellation {
         } catch {
             self.error = AppModel.describe(error)
         }
+    }
+
+    /// The Unread part asks Gmail for its own emails (unread, in the inbox, from before this
+    /// week), so it is complete whether or not you used "Load more".
+    private static func unreadQuery(now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)) ?? now
+        return "is:unread before:\(Int(weekStart.timeIntervalSince1970))"
+    }
+
+    private func loadUnread(_ gmail: GmailService) async throws {
+        let page = try await gmail.threads(in: mailbox, search: Self.unreadQuery(), pageToken: nil)
+        let found = Set(page.threads.map(\.id))
+        // Drop the ones that were only here for Unread and are no longer unread (except the open one).
+        threads.removeAll { unreadOnly.contains($0.id) && !found.contains($0.id) && $0.id != selection }
+        unreadOnly = unreadOnly.filter { found.contains($0) || $0 == selection }
+        merge(page.threads)
+        unreadNext = page.next
+    }
+
+    func loadMoreUnread(_ gmail: GmailService) async {
+        guard let token = unreadNext, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let page = try await gmail.threads(in: mailbox, search: Self.unreadQuery(), pageToken: token)
+            merge(page.threads)
+            unreadNext = page.next
+        } catch where error.isCancellation {
+        } catch {
+            self.error = AppModel.describe(error)
+        }
+    }
+
+    /// Adds Unread emails to the list in date order; ones already in it are updated.
+    private func merge(_ found: [ThreadSummary]) {
+        for thread in found {
+            if let index = threads.firstIndex(where: { $0.id == thread.id }) {
+                threads[index] = thread
+            } else {
+                threads.append(thread)
+                unreadOnly.insert(thread.id)
+            }
+        }
+        threads.sort { $0.date > $1.date }
     }
 
     func update(_ id: String, _ change: (inout ThreadSummary) -> Void) {
@@ -294,6 +357,11 @@ struct MailboxView: View {
                         Section {
                             if box.openParts.contains(part) {
                                 ForEach(items) { row($0) }
+                                if part == .unread, box.unreadNext != nil {
+                                    Button("Load more unread") { Task { await box.loadMoreUnread(model.gmail) } }
+                                        .frame(maxWidth: .infinity)
+                                        .selectionDisabled()
+                                }
                                 if items.isEmpty {
                                     Text("No new emails.")
                                         .font(.callout)

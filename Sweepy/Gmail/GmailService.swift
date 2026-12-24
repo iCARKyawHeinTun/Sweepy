@@ -226,6 +226,15 @@ final class GmailService: MailService {
     // MARK: Inbox
 
     /// One page of a folder's conversations, newest first.
+    /// Remembers conversations from a list saved at the last start, so the first refresh only
+    /// fetches the ones that changed since (Gmail's change marker tells which).
+    func rememberSummaries(_ threads: [ThreadSummary], labelId: String) {
+        for thread in threads where !thread.version.isEmpty {
+            let key = labelId + "|" + thread.id
+            if summaryCache[key] == nil { summaryCache[key] = (thread.version, thread) }
+        }
+    }
+
     func threads(in mailbox: Mailbox, search: String, pageToken: String?) async throws -> (threads: [ThreadSummary], next: String?) {
         var query = [
             URLQueryItem(name: "labelIds", value: mailbox.labelId),
