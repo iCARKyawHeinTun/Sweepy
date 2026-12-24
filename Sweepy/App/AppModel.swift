@@ -209,6 +209,7 @@ final class AppModel: ObservableObject, Identifiable {
             for filter in filters { try? await gmail.deleteFilter(id: filter.id) }
         }
         stop()
+        clearListCache()
         await auth.signOut()
     }
 
@@ -328,6 +329,8 @@ final class AppModel: ObservableObject, Identifiable {
                 // Another Gmail account: its message IDs are different, start the history fresh.
                 store.historyId = nil
                 cleaner.reset()
+                clearListCache()
+                mailboxModels = [:]
             }
             syncState = .idle
             mailRevision += 1
@@ -347,6 +350,7 @@ final class AppModel: ObservableObject, Identifiable {
     func signOut() async {
         await auth.signOut()
         gmail.clearCache()
+        clearListCache()
         mailboxModels = [:]
         prefetched = false
         cleaner.reset()
@@ -374,9 +378,20 @@ final class AppModel: ObservableObject, Identifiable {
 
     func mailboxModel(for mailbox: Mailbox) -> MailboxModel {
         if let existing = mailboxModels[mailbox.labelId] { return existing }
-        let created = MailboxModel(mailbox: mailbox)
+        let file = mailbox.labelId.replacingOccurrences(of: "/", with: "_") + ".json"
+        let created = MailboxModel(mailbox: mailbox, cacheURL: listCacheFolder.appending(path: file))
         mailboxModels[mailbox.labelId] = created
         return created
+    }
+
+    /// Each folder's last list is kept on this Mac, so a folder shows at once when Sweepy
+    /// opens and is then refreshed from Gmail. Only the list (sender, subject, preview).
+    var listCacheFolder: URL {
+        URL.cachesDirectory.appending(path: "Lists/\(id)", directoryHint: .isDirectory)
+    }
+
+    func clearListCache() {
+        try? FileManager.default.removeItem(at: listCacheFolder)
     }
 
     /// Loads the main folders quietly once after start, so the first visit is instant too.
@@ -554,7 +569,10 @@ final class AppModel: ObservableObject, Identifiable {
         var repliedToDomain: Bool
     }
 
-    func blockPreview(fromHeader: String) async throws -> BlockPreview {
+    /// `step` is told which step is running (1 search, 2 check senders, 3 sent mail), how far
+    /// along it all is (0 to 1), and for step 2 the count ("40 of 200"), for the Block window.
+    func blockPreview(fromHeader: String,
+                      step: @escaping (Int, Double, String?) -> Void = { _, _, _ in }) async throws -> BlockPreview {
         guard let address = SenderParser.address(fromHeader: fromHeader) else {
             throw MailError.http(0, "This email has no readable sender address.")
         }
@@ -566,7 +584,14 @@ final class AppModel: ObservableObject, Identifiable {
         async let sentToDomain: Bool = domain == nil ? false : gmail.hasSentMail(to: domain!)
         let searchRule = domain.map { BlockRule(kind: .domain, value: $0, createdAt: .distantPast) }
             ?? BlockRule(kind: .address, value: address, createdAt: .distantPast)
-        let domainMatches = try await cleaner.inboxMatches(for: searchRule)
+        // Fetching ahead would compete with these checks for Gmail's attention: stop it.
+        gmail.prefetch([])
+        step(1, 0.05, nil)
+        let domainMatches = try await cleaner.inboxMatches(for: searchRule) { done, total in
+            guard total > 0 else { return }
+            step(2, 0.1 + 0.8 * Double(done) / Double(total), "\(done) of \(total)")
+        }
+        step(3, 0.95, nil)
         let addressMatcher = SenderMatcher(rules: [BlockRule(kind: .address, value: address)])
         let addressMatches = domainMatches.filter { addressMatcher.match(fromHeader: $0.fromHeader) != nil }
         let repliedToAddress = try await sentToAddress

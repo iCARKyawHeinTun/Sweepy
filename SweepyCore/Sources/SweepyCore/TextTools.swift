@@ -63,7 +63,7 @@ public enum GistCleaner {
 }
 
 public enum CSVExport {
-    public static let header = ["Date received", "Date caught", "Sender", "Subject", "Gist", "Matching rule", "Status"]
+    public static let header = ["Date received", "Date filtered", "Sender", "Subject", "Gist", "Matching rule", "Status"]
 
     public static func csv(for records: [CaughtRecord]) -> String {
         let formatter = ISO8601DateFormatter()

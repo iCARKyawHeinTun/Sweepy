@@ -109,6 +109,9 @@ struct RootView: View {
 struct CaughtSummaryBar: View {
     @EnvironmentObject var model: AppModel
     @Query private var caught: [CaughtEntity]
+    /// Settings > App: show this bar when something was caught (on by default).
+    @AppStorage(CaughtSummaryBar.showKey) private var show = true
+    static let showKey = "showCaughtSummary"
 
     private var fresh: [CaughtEntity] {
         caught.filter {
@@ -119,14 +122,14 @@ struct CaughtSummaryBar: View {
     var body: some View {
         let items = fresh
         let onCaughtScreen = model.section == .deletingSoon || model.section == .log
-        if !items.isEmpty && !onCaughtScreen {
+        if show && !items.isEmpty && !onCaughtScreen {
             let waiting = items.filter(\.isWaiting).count
             let trashed = items.count - waiting
             HStack(spacing: 10) {
                 Image(systemName: "tray.and.arrow.down.fill")
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("\(items.count == 1 ? "1 email" : "\(items.count) emails") caught \(Self.since(model.caughtSeenAt))")
+                    Text("\(items.count == 1 ? "1 email" : "\(items.count) emails") filtered \(Self.since(model.caughtSeenAt))")
                         .fontWeight(.semibold)
                     Text(detail(items, waiting: waiting, trashed: trashed))
                         .font(.caption)
@@ -146,7 +149,7 @@ struct CaughtSummaryBar: View {
                     Image(systemName: "xmark").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Hide until Sweepy catches something new")
+                .help("Hide until Sweepy filters something new")
             }
             .font(.callout)
             .padding(.horizontal, 12)
@@ -204,7 +207,7 @@ struct StatusBanner: View {
             banner(message, icon: "exclamationmark.triangle", color: .orange)
         default:
             if model.dryRun {
-                banner("Dry run is on: Sweepy shows what it would catch but changes nothing in Gmail. Turn it off in Settings (⌘,).",
+                banner("Dry run is on: Sweepy shows what it would filter but changes nothing in Gmail. Turn it off in Settings (⌘,).",
                        icon: "eye", color: .orange)
             }
         }

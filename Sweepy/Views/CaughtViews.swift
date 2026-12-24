@@ -112,16 +112,18 @@ struct DeletingSoonView: View {
     @Query(sort: \CaughtEntity.enteredAt) private var all: [CaughtEntity]
     @State private var selection = Set<String>()
     @State private var search = ""
-    @State private var grouping: Grouping = .day
+    /// Remembered, so the view you like stays chosen.
+    @AppStorage("deletingSoonGrouping") private var grouping: Grouping = .day
     @State private var folds = FoldState()
     private var timer: HoldTimer { model.holdTimer }
 
     /// By day: open. By sender: closed, so each sender is one line.
-    private var openByDefault: Bool { grouping == .day }
+    private var openByDefault: Bool { grouping != .sender }
 
     private func key(_ group: RecordGroup) -> String { "\(grouping.rawValue)|\(group.id)" }
 
     enum Grouping: String, CaseIterable, Identifiable {
+        case recent = "Recently filtered"
         case day = "By day"
         case sender = "By sender"
         var id: String { rawValue }
@@ -151,8 +153,20 @@ struct DeletingSoonView: View {
                             items: byDays[days]!.sorted { $0.enteredAt < $1.enteredAt })
             }
             if !previews.isEmpty {
-                result.append(RecordGroup(id: "preview", title: "Dry run: would be caught",
+                result.append(RecordGroup(id: "preview", title: "Dry run: would be filtered",
                                           subtitle: "Nothing was changed in Gmail", items: previews))
+            }
+            return result
+        case .recent:
+            // Newest first, in the Log's date sections: Today, Yesterday, Earlier this week ...
+            var result: [RecordGroup] = []
+            for record in shown.sorted(by: { $0.caughtAt > $1.caughtAt }) {
+                let title = LogView.period(of: record.caughtAt, now: now)
+                if result.last?.title == title {
+                    result[result.count - 1].items.append(record)
+                } else {
+                    result.append(RecordGroup(id: "r" + title, title: title, subtitle: nil, items: [record]))
+                }
             }
             return result
         case .sender:
@@ -179,7 +193,7 @@ struct DeletingSoonView: View {
             Divider()
             if let onlySince {
                 HStack {
-                    Text("Showing \(shown.count == 1 ? "1 email" : "\(shown.count) emails") caught \(CaughtSummaryBar.since(onlySince))")
+                    Text("Showing \(shown.count == 1 ? "1 email" : "\(shown.count) emails") filtered \(CaughtSummaryBar.since(onlySince))")
                     Spacer()
                     Button("Show all") { self.onlySince = nil }
                 }
@@ -197,7 +211,7 @@ struct DeletingSoonView: View {
                             DeletingRow(record: record,
                                         daysLeft: timer.daysLeft(enteredAt: record.enteredAt, now: Date()),
                                         deadline: timer.deadline(enteredAt: record.enteredAt),
-                                        showSender: grouping == .day) {
+                                        showSender: grouping != .sender) {
                                 Task { await model.rescue([record.messageId]) }
                             }
                             .tag(record.messageId)
@@ -255,12 +269,12 @@ struct DeletingSoonView: View {
                     } else if next != nil {
                         Text("Some are due and move at the next check")
                     } else {
-                        Text("They move to Gmail's Trash \(model.holdDays) days after being caught")
+                        Text("They move to Gmail's Trash \(model.holdDays) days after being filtered")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 if previews > 0 {
-                    Text("\(previews) more would be caught (dry run)")
+                    Text("\(previews) more would be filtered (dry run)")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
@@ -317,13 +331,13 @@ private struct DeletingRow: View {
             }
             Spacer(minLength: 12)
             VStack(alignment: .trailing, spacing: 4) {
-                Text("Caught \(record.caughtAt.formatted(date: .abbreviated, time: .shortened))")
+                Text("Filtered \(record.caughtAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(.secondary)
                 Button(action: onRescue) { Label("Rescue", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.bordered)
                     .tint(.accentColor)
                     .controlSize(.small)
-                    .help("Move back to the inbox; it will never be caught again")
+                    .help("Move back to the inbox; it will never be filtered again")
             }
         }
         .padding(.vertical, 4)
@@ -425,7 +439,7 @@ struct LogView: View {
             .overlay {
                 if entries.isEmpty {
                     ContentUnavailableView("The log is empty", systemImage: "list.bullet.rectangle",
-                                           description: Text("Every email Sweepy catches is listed here, and stays listed after it is deleted."))
+                                           description: Text("Every email Sweepy filters is listed here, and stays listed after it is deleted."))
                 } else if filtered.isEmpty {
                     ContentUnavailableView("No entries", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("Nothing matches this filter or search."))
@@ -499,7 +513,7 @@ private struct LogRow: View {
                 if !record.gist.isEmpty {
                     Text(record.gist).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text("Received \(record.receivedAt.formatted(date: .abbreviated, time: .shortened))  ·  Caught \(record.caughtAt.formatted(date: .abbreviated, time: .shortened))  ·  \(record.ruleText)")
+                Text("Received \(record.receivedAt.formatted(date: .abbreviated, time: .shortened))  ·  Filtered \(record.caughtAt.formatted(date: .abbreviated, time: .shortened))  ·  \(record.ruleText)")
                     .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
         }

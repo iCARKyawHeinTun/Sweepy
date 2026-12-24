@@ -330,7 +330,9 @@ public final class Cleaner {
     }
 
     /// Inbox emails from senders that a rule matches (strict check), skipping starred and rescued.
-    public func inboxMatches(for rule: BlockRule) async throws -> [MessageMeta] {
+    /// `progress` is told (done, total) while the emails are read, for a progress bar.
+    public func inboxMatches(for rule: BlockRule,
+                             progress: ((Int, Int) -> Void)? = nil) async throws -> [MessageMeta] {
         let matcher = SenderMatcher(rules: [rule])
         var ids: [String] = []
         for query in GmailQuery.inboxSearches(for: [rule]) {
@@ -340,7 +342,7 @@ public final class Cleaner {
             guard let existing = store.record(id) else { return true }
             return existing.status == .preview
         }
-        let metas = try await metadata(for: ids)
+        let metas = try await metadata(for: ids, parallel: 5, progress: progress)
         return metas.filter {
             $0.labelIds.contains(GmailLabel.inbox)
                 && !$0.labelIds.contains(GmailLabel.starred)
@@ -350,19 +352,29 @@ public final class Cleaner {
 
     /// Fetches headers for many emails, `parallel` at a time, keeping the original order.
     /// Emails that no longer exist are skipped.
-    public func metadata(for ids: [String], parallel: Int = 10) async throws -> [MessageMeta] {
+    public func metadata(for ids: [String], parallel: Int = 10,
+                         progress: ((Int, Int) -> Void)? = nil) async throws -> [MessageMeta] {
         var found: [String: MessageMeta] = [:]
-        for start in stride(from: 0, to: ids.count, by: parallel) {
-            let chunk = Array(ids[start..<min(start + parallel, ids.count)])
-            try await withThrowingTaskGroup(of: MessageMeta?.self) { group in
-                for id in chunk {
-                    group.addTask { @MainActor in
-                        do { return try await self.mail.metadata(id: id) } catch MailError.notFound { return nil }
-                    }
+        var done = 0
+        progress?(0, ids.count)
+        // Keeps `parallel` requests going: as soon as one finishes the next starts, so one
+        // slow email never holds up the others, and the count moves with every email.
+        try await withThrowingTaskGroup(of: MessageMeta?.self) { group in
+            var next = 0
+            func startNext() {
+                guard next < ids.count else { return }
+                let id = ids[next]
+                next += 1
+                group.addTask { @MainActor in
+                    do { return try await self.mail.metadata(id: id) } catch MailError.notFound { return nil }
                 }
-                for try await meta in group {
-                    if let meta { found[meta.id] = meta }
-                }
+            }
+            for _ in 0..<min(parallel, ids.count) { startNext() }
+            while let meta = try await group.next() {
+                if let meta { found[meta.id] = meta }
+                done += 1
+                progress?(done, ids.count)
+                startNext()
             }
         }
         return ids.compactMap { found[$0] }

@@ -43,6 +43,7 @@ final class GmailAPI {
         var attempt = 0
         while true {
             attempt += 1
+            await pace(cost: Self.cost(method, path))
             let token: String
             do {
                 token = try await auth.accessToken()
@@ -56,6 +57,8 @@ final class GmailAPI {
             let data: Data
             let response: URLResponse
             do {
+                await acquire()
+                defer { release() }
                 (data, response) = try await Self.session.data(for: request)
             } catch let error as URLError {
                 if Self.isOffline(error) {
@@ -96,6 +99,7 @@ final class GmailAPI {
             case _ where status == 429
                 || (status == 403 && (reasons.contains("rateLimitExceeded") || reasons.contains("userRateLimitExceeded"))):
                 // Gmail is asking us to slow down. Retrying is safe: Google rejected the request.
+                NSLog("Sweepy: Gmail asked to slow down (status \(status), \(reasons.sorted().joined(separator: ",")), attempt \(attempt))")
                 guard attempt < maxAttempts else { throw MailError.rateLimited }
                 let retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
                 try await pause(attempt: attempt, retryAfter: retryAfter)
@@ -107,6 +111,65 @@ final class GmailAPI {
             default:
                 throw MailError.http(status, message)
             }
+        }
+    }
+
+    // MARK: Pacing
+
+    /// Gmail also limits how many requests may be open at once for one account,
+    /// so at most this many are sent at the same time; the rest wait their turn.
+    private let maxOpen = 5
+    private var open = 0
+    private var queue: [CheckedContinuation<Void, Never>] = []
+
+    private func acquire() async {
+        if open < maxOpen {
+            open += 1
+            return
+        }
+        await withCheckedContinuation { queue.append($0) } // the slot is handed over in release()
+    }
+
+    private func release() {
+        if queue.isEmpty { open -= 1 } else { queue.removeFirst().resume() }
+    }
+
+    /// Gmail allows each app about 250 "quota units" per second for one account; every kind
+    /// of request costs some units. Sweepy spends at most `unitsPerSecond`, a little under the
+    /// limit, so Gmail never has to ask it to slow down. Up to `burst` units can go at once.
+    private let unitsPerSecond = 200.0
+    private let burst = 250.0
+    private lazy var budget = burst
+    private var refilledAt = Date()
+
+    private func pace(cost: Double) async {
+        while true {
+            let now = Date()
+            budget = min(burst, budget + now.timeIntervalSince(refilledAt) * unitsPerSecond)
+            refilledAt = now
+            if budget >= cost {
+                budget -= cost
+                return
+            }
+            let wait = (cost - budget) / unitsPerSecond
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        }
+    }
+
+    /// Roughly what Gmail charges for a request (from Google's published quota table).
+    nonisolated static func cost(_ method: Method, _ path: String) -> Double {
+        let parts = path.split(separator: "/")
+        switch (method, parts.first ?? "") {
+        case (.post, "messages") where path.hasSuffix("send"): return 100
+        case (.post, "drafts") where path.hasSuffix("send"): return 100
+        case (.post, "messages") where path.hasSuffix("batchModify"): return 50
+        case (_, "threads") where parts.count == 1: return 10   // list
+        case (_, "threads"): return 10                          // get or modify a conversation
+        case (_, "history"): return 2
+        case (_, "labels"), (_, "profile"): return 1
+        case (_, "settings"): return 5
+        case (_, "drafts"): return 10
+        default: return 5                                       // messages: list, get, modify, trash
         }
     }
 

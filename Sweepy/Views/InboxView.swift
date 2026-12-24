@@ -31,8 +31,28 @@ final class MailboxModel: ObservableObject {
     @Published var openParts: Set<InboxPart> = [.new]
     private var loadedSearch = ""
 
-    init(mailbox: Mailbox) {
+    /// Where this folder's last list is saved (see AppModel.listCacheFolder).
+    private let cacheURL: URL?
+
+    init(mailbox: Mailbox, cacheURL: URL? = nil) {
         self.mailbox = mailbox
+        self.cacheURL = cacheURL
+        // Show the saved list at once; the reload right after brings it up to date.
+        if let cacheURL, let data = try? Data(contentsOf: cacheURL),
+           let saved = try? JSONDecoder().decode([ThreadSummary].self, from: data) {
+            threads = saved
+        }
+    }
+
+    /// Saves the list (not search results) for the next start.
+    private func saveList() {
+        guard let cacheURL, loadedSearch.isEmpty, search.isEmpty,
+              let data = try? JSONEncoder().encode(Array(threads.prefix(200))) else { return }
+        Task.detached(priority: .utility) {
+            try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? data.write(to: cacheURL, options: .atomic)
+        }
     }
 
     var selected: ThreadSummary? { threads.first { $0.id == selection } }
@@ -96,6 +116,7 @@ final class MailboxModel: ObservableObject {
             keptNew = keptNew.filter { $0 == selection }
             error = nil
             if let selection, !threads.contains(where: { $0.id == selection }) { self.selection = nil }
+            saveList()
         } catch where error.isCancellation {
             // Not a problem: the list simply was not refreshed this time.
         } catch {
@@ -121,6 +142,7 @@ final class MailboxModel: ObservableObject {
     func update(_ id: String, _ change: (inout ThreadSummary) -> Void) {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         change(&threads[index])
+        saveList()
     }
 
     /// Takes an email out of the list. If it was open, the next one opens
@@ -128,6 +150,7 @@ final class MailboxModel: ObservableObject {
     func remove(_ id: String) {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads.remove(at: index)
+        saveList()
         guard selection == id else { return }
         // The next shown email below, else the nearest one above; never one in a closed part.
         let below = threads[index...].first(where: isShown)
@@ -191,6 +214,24 @@ struct MailboxView: View {
     private func reload() async {
         await box.reload(model.gmail)
         if mailbox.isInbox && box.error == nil { model.hiddenMessageIDs.removeAll() }
+        prefetchTop()
+    }
+
+    /// The emails you are most likely to open next: the open one's neighbours first
+    /// (the one below opens after a delete), then the top of the list, New first.
+    private func prefetchTop() {
+        guard box.search.isEmpty else { return }
+        let shown = visibleThreads.filter(box.isShown)
+        var picks: [ThreadSummary] = []
+        if let id = box.selection, let index = shown.firstIndex(where: { $0.id == id }) {
+            if index + 1 < shown.count { picks.append(shown[index + 1]) }
+            if index > 0 { picks.append(shown[index - 1]) }
+        }
+        let newFirst = shown.filter { box.part(for: $0) == .new } + shown.filter { box.part(for: $0) != .new }
+        for thread in newFirst where picks.count < 20 && !picks.contains(where: { $0.id == thread.id }) {
+            picks.append(thread)
+        }
+        model.gmail.prefetch(picks, includeTrash: mailbox.isTrash)
     }
 
     private var list: some View {
@@ -340,6 +381,7 @@ struct MailboxView: View {
                          onRemoveLabel: { id in Task { await setLabel(id, on: thread, to: false) } })
                 .id(thread.id)
                 .task(id: thread.id) {
+                    prefetchTop()
                     if thread.unread {
                         box.keepInNew(thread.id)
                         try? await model.gmail.markRead(thread.messageIDs)
@@ -659,25 +701,30 @@ struct NothingSelectedView: View {
                 .font(.title3.weight(.semibold))
             Text("Select an email to read it.")
                 .foregroundStyle(.secondary)
-            HStack(spacing: 18) {
+            HStack(spacing: 22) {
                 shortcut("⌘⌫", "Trash")
                 shortcut("⌘E", "Archive")
                 shortcut("⇧⌘B", "Block sender")
             }
-            .padding(.top, 6)
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
     }
 
+    /// A key shown like a keyboard key, with what it does next to it.
     private func shortcut(_ keys: String, _ action: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text(keys)
-                .font(.caption.monospaced().weight(.semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
-            Text(action).font(.caption).foregroundStyle(.secondary)
+                .font(.callout.monospaced().weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.2)))
+            Text(action)
+                .font(.body)
+                .foregroundStyle(.primary)
         }
     }
 }

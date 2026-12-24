@@ -120,15 +120,17 @@ struct SettingsView: View {
     @State private var confirmRemove = false
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
+    @AppStorage(BlockSheet.showPlanKey) private var showBlockPlan = true
+    @AppStorage(CaughtSummaryBar.showKey) private var showCaughtSummary = true
     @AppStorage(MailboxModel.splitKey) private var splitInbox = true
 
     var body: some View {
         Form {
             Section("Cleaning") {
-                Toggle("Dry run (show what would be caught, change nothing)", isOn: $model.dryRun)
+                Toggle("Dry run (show what would be filtered, change nothing)", isOn: $model.dryRun)
                 Toggle("Pause auto-cleaning", isOn: $model.paused)
                 HoldPicker()
-                Text("While Sweepy is open, it checks for new mail every minute. Caught emails wait in \"Deleting soon\" for the time above, then move to Gmail's Trash, which Gmail empties after 30 days. A new waiting time also applies to emails already waiting.")
+                Text("While Sweepy is open, it checks for new mail every minute. Filtered emails wait in \"Deleting soon\" for the time above, then move to Gmail's Trash, which Gmail empties after 30 days. A new waiting time also applies to emails already waiting.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Gmail filters") {
@@ -145,7 +147,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.radioGroup)
                 Text(model.filtersTrash
-                     ? "Gmail moves blocked mail to Trash as soon as it arrives, also while Sweepy is closed, and empties Trash after 30 days. There is no waiting time and no Rescue: to restore an email, open Trash and choose Move to Inbox. When Sweepy is open, it adds these emails to the Log and restores any that were caught by mistake."
+                     ? "Gmail moves blocked mail to Trash as soon as it arrives, also while Sweepy is closed, and empties Trash after 30 days. There is no waiting time and no Rescue: to restore an email, open Trash and choose Move to Inbox. When Sweepy is open, it adds these emails to the Log and restores any that were filtered by mistake."
                      : "Gmail moves blocked mail out of the inbox as soon as it arrives, also while Sweepy is closed. The move to Trash after the waiting time happens while Sweepy is open; until then, the emails stay under the \"Deleting soon\" label.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("For each blocked sender, Sweepy keeps one filter in your Gmail. Unblocking removes it. Filters are off while dry run is on.")
@@ -176,6 +178,8 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { _, new in new.apply() }
+                Toggle("Show what was filtered when you open Sweepy", isOn: $showCaughtSummary)
+                Toggle("Show \"What Sweepy will do\" when blocking", isOn: $showBlockPlan)
                 Toggle("Start Sweepy at login", isOn: Binding(get: { model.startsAtLogin },
                                                               set: { model.setStartsAtLogin($0) }))
                 Text("Closing the window keeps Sweepy running in the menu bar. Use Quit from the menu bar icon to stop it.")

@@ -40,7 +40,7 @@ labels, with reading, replying, archiving, starring and search.
 
 | Deleting soon | Block list | Log |
 | --- | --- | --- |
-| ![Blocked mail waiting before it moves to Trash, grouped by sender](docs/screenshots/deleting-soon.png) | ![The block list, with Gmail filters in step](docs/screenshots/block-list.png) | ![The log of every caught email](docs/screenshots/log.png) |
+| ![Blocked mail waiting before it moves to Trash, grouped by sender](docs/screenshots/deleting-soon.png) | ![The block list, with Gmail filters in step](docs/screenshots/block-list.png) | ![The log of every filtered email](docs/screenshots/log.png) |
 
 <sub>Screenshots from a real inbox. Personal details are blurred, and the Block window shows an example sender.</sub>
 
@@ -74,7 +74,7 @@ labels, with reading, replying, archiving, starring and search.
 
 Changed your mind? Click **Rescue** in **Deleting soon**. Or, on your phone or in the
 Gmail website, move the email back to the inbox, star it, or remove the label. Sweepy notices,
-and it never catches that email again.
+and it never filters that email again.
 
 **Rules Sweepy always follows**
 
@@ -85,7 +85,7 @@ and it never catches that email again.
 - It never deletes anything permanently; it only moves emails to Gmail's Trash.
 - A new block applies to emails that arrive from then on. Older emails in your inbox move
   only if you choose so when blocking.
-- **Dry run** is on when you first start Sweepy: it shows what it *would* catch and changes
+- **Dry run** is on when you first start Sweepy: it shows what it *would* filter and changes
   nothing in Gmail, until you turn dry run off in Settings.
 
 **Gmail filters: blocked mail is handled even when Sweepy is closed**
@@ -104,12 +104,12 @@ Whenever Sweepy is open, it puts such emails back in your inbox.
 
 **Log**
 
-Every email Sweepy catches is listed in **Log**: date received, date caught, sender, subject,
-a short preview, the rule that caught it, and its status (Waiting, Rescued or Deleted). The
+Every email Sweepy filters is listed in **Log**: date received, date filtered, sender, subject,
+a short preview, the rule that filtered it, and its status (Waiting, Rescued or Deleted). The
 log stays after the emails are gone. You can search it and export it as a CSV file.
 
-When you open Sweepy, a bar above the inbox sums up what was caught since you last looked
-("14 emails caught since Monday, from Shop A, News B and 3 more"). **Review** shows just those
+When you open Sweepy, a bar above the inbox sums up what was filtered since you last looked
+("14 emails filtered since Monday, from Shop A, News B and 3 more"). **Review** shows just those
 emails, so anything blocked by mistake is easy to rescue.
 
 **More**
@@ -356,7 +356,7 @@ Remember to add each address as a test user first (Step 3.4).
 | "Your Google sign-in expired" | Click **Sign in again**. If this happens every 7 days, your Google app is in Testing state (Step 3.4). Changing your Google password also signs Sweepy out. |
 | The Keychain question appears after every update | Each build counts as a new app for macOS. Click **Always Allow**. To stop it, sign builds with a free Apple account: in Xcode > Settings > Accounts add your Apple ID, then in `Config/Secrets.xcconfig` remove the `//` before `DEVELOPMENT_TEAM` and `CODE_SIGN_IDENTITY` and enter your Team ID. |
 | "No internet connection" or "Gmail is busy" | Nothing to do. Sweepy waits and tries again; nothing is lost or done twice. |
-| An email was caught by mistake | **Deleting soon** > **Rescue**. Or, in Gmail on any device, move it back to the inbox, star it, or remove the "Deleting soon" label. |
+| An email was filtered by mistake | **Deleting soon** > **Rescue**. Or, in Gmail on any device, move it back to the inbox, star it, or remove the "Deleting soon" label. |
 | Gmail filters say "need one more permission" | Click **Sign in again** and allow both permissions. |
 | The "Deleting soon" label was deleted in Gmail | Sweepy creates it again. Emails that lost the label count as rescued. |
 

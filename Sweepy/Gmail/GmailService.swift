@@ -42,7 +42,7 @@ struct DraftSummary: Identifiable, Equatable {
 }
 
 /// One row in a mail list (a conversation, like Gmail shows it).
-struct ThreadSummary: Identifiable, Equatable {
+struct ThreadSummary: Identifiable, Equatable, Codable {
     var id: String
     var fromName: String
     var fromAddress: String
@@ -317,6 +317,47 @@ final class GmailService: MailService {
         if !version.isEmpty, let cached = messageCache[key], cached.version == version {
             return cached.messages
         }
+        // Already being fetched (for example by prefetch): wait for that instead of asking twice.
+        if let running = inFlight[key], running.version == version {
+            return try await running.task.value
+        }
+        let task = Task { try await self.fetchMessages(inThread: id, version: version, includeTrash: includeTrash) }
+        inFlight[key] = (version, task)
+        defer { if inFlight[key]?.version == version { inFlight[key] = nil } }
+        return try await task.value
+    }
+
+    private var inFlight: [String: (version: String, task: Task<[MessageDetail], Error>)] = [:]
+    private var prefetchTask: Task<Void, Never>?
+
+    /// Fetches conversations before they are opened, like Gmail in the browser, so they open
+    /// at once. Kept in memory only. A new call replaces the previous one.
+    func prefetch(_ threads: [ThreadSummary], includeTrash: Bool = false) {
+        prefetchTask?.cancel()
+        let wanted = threads.filter { thread in
+            guard !thread.version.isEmpty else { return false }
+            return messageCache["\(thread.id)|\(includeTrash)"]?.version != thread.version
+        }
+        guard !wanted.isEmpty else { return }
+        prefetchTask = Task {
+            // A few at a time, so opening an email yourself is never stuck behind them.
+            for start in stride(from: 0, to: wanted.count, by: 4) {
+                if Task.isCancelled { return }
+                let chunk = wanted[start..<min(start + 4, wanted.count)]
+                await withTaskGroup(of: Void.self) { group in
+                    for thread in chunk {
+                        group.addTask { @MainActor in
+                            _ = try? await self.messages(inThread: thread.id, version: thread.version,
+                                                         includeTrash: includeTrash)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func fetchMessages(inThread id: String, version: String, includeTrash: Bool) async throws -> [MessageDetail] {
+        let key = "\(id)|\(includeTrash)"
         let thread: GThread = try await api.call(.get, "threads/\(id)", query: [
             URLQueryItem(name: "format", value: "full"),
         ])

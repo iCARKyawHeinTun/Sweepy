@@ -296,6 +296,17 @@ struct BlockSheet: View {
     @State private var scope: Scope = .address
     @State private var moveExisting = false
     @State private var confirmedReply = false
+    /// Remembered: hide the "What Sweepy will do" steps once and they stay hidden.
+    @AppStorage(BlockSheet.showPlanKey) private var showPlan = true
+    static let showPlanKey = "blockShowPlan"
+    @State private var progress = 0.0
+    /// The check that is running now: 1 search, 2 check senders, 3 sent mail (0 = starting).
+    @State private var stage = 0
+    /// The checks' result, shown once you press Next.
+    @State private var checked: AppModel.BlockPreview?
+    @State private var stageCount: String?
+    /// Bumped by "Try again" to run the checks once more.
+    @State private var attempt = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -303,25 +314,152 @@ struct BlockSheet: View {
 
             if let loadError {
                 Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+                HStack {
+                    Spacer()
+                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Try again") {
+                        self.loadError = nil
+                        stage = 0
+                        progress = 0
+                        stageCount = nil
+                        attempt += 1
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                }
             } else if let preview {
                 form(preview)
             } else {
-                ProgressView("Checking your inbox and sent mail…")
-                    .frame(maxWidth: .infinity)
-                HStack { Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+                checklist
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    // Waits for you, so the steps can be read even when the checks were quick.
+                    Button("Next") { preview = checked }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(checked == nil)
+                }
             }
         }
         .padding(20)
         .frame(width: 500)
-        .task {
+        .task(id: attempt) {
             do {
-                preview = try await model.blockPreview(fromHeader: fromHeader)
+                checked = try await model.blockPreview(fromHeader: fromHeader) { newStage, value, count in
+                    stage = newStage
+                    progress = value
+                    stageCount = count
+                }
+                stage = 4 // all ticked
+                progress = 1
             } catch where error.isCancellation {
             } catch {
                 loadError = AppModel.describe(error)
             }
         }
+    }
+
+    /// The domain if it can be blocked as a whole, else the address (as Sweepy decides it).
+    private var who: String {
+        guard let address = SenderParser.address(fromHeader: fromHeader) else { return displayName }
+        if let domain = SenderParser.domain(of: address), !PublicProviders.contains(domain) { return domain }
+        return address
+    }
+
+    /// The checks Sweepy runs before showing the choices, ticked off one by one.
+    private var checklist: some View {
+        // "… 40 of 200" while running, ": 200 of 200" once done.
+        let count = stage >= 2 ? (stageCount.map { (stage == 2 ? " " : ": ") + $0 } ?? "") : ""
+        let steps = [
+            "Requesting possible matches",
+            "Confirming exact matches",
+            "Checking if you've emailed this address before",
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            ProgressView(value: progress)
+                .animation(.easeOut(duration: 0.2), value: progress)
+            ForEach(Array(steps.enumerated()), id: \.offset) { offset, step in
+                let index = offset + 1 // steps are numbered from 1, like `stage`
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Group {
+                        if index < stage {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else if index == stage {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "circle").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(width: 18)
+                    // "…" only on the step that is running; finished steps just get a tick.
+                    Text(step + (index == stage ? "…" : "") + (index == 2 ? count : ""))
+                        .foregroundStyle(index <= stage ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .font(.callout)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "What Sweepy will do": the steps that follow from the choices above, updated as they change.
+    /// `matches` is nil while Sweepy is still counting the emails in the inbox.
+    private func plan(address: String, domain: String?, matches: [MessageMeta]?) -> some View {
+        let who = scope == .domain && domain != nil ? "anyone at \(domain!)" : address
+        var steps: [(icon: String, text: String)] = []
+        steps.append(("hand.raised", "Adds \(who) to your block list."))
+        if let matches, !matches.isEmpty {
+            let count = matches.count == 1 ? "The 1 email" : "The \(matches.count) emails"
+            steps.append(moveExisting
+                ? ("tray.and.arrow.up", "\(count) already in your inbox \(matches.count == 1 ? "moves" : "move") to Deleting soon now.")
+                : ("tray", "\(count) already in your inbox \(matches.count == 1 ? "stays" : "stay") where \(matches.count == 1 ? "it is" : "they are")."))
+        }
+        if model.filtersTrash {
+            steps.append(("trash", "New emails from \(who) go straight to Gmail's Trash and never reach your inbox."))
+        } else {
+            steps.append(("clock", "New emails from \(who) skip your inbox and wait in Deleting soon."))
+            steps.append(("trash", "After \(model.holdDays) days there, they move to Gmail's Trash."))
+        }
+        steps.append(("arrow.3.trianglepath", model.auth.canManageFilters
+            ? "A Gmail filter does this on Google's side, so it keeps working even when Sweepy is not running."
+            : "This happens while Sweepy is open."))
+        steps.append(("checkmark.shield", "Nothing is deleted for good: Gmail empties its Trash after about 30 days. Starred emails are never touched."))
+        steps.append(("arrow.uturn.backward", "Changed your mind? Rescue an email from Deleting soon, or unblock in Block list."))
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("What Sweepy will do").font(.headline)
+                Spacer()
+                Button(showPlan ? "Hide" : "Show") {
+                    withAnimation(.easeOut(duration: 0.15)) { showPlan.toggle() }
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+                .help(showPlan ? "Hide these steps, also the next time you block someone"
+                               : "Show these steps, also the next time you block someone")
+            }
+            // Always shown, even with the steps hidden: in dry run nothing really happens.
+            if model.dryRun {
+                Label("Dry run is on: the block is saved, but nothing in Gmail changes. Sweepy only shows what it would do.",
+                      systemImage: "eye")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            if showPlan {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                Label {
+                    Text(step.text).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: step.icon).foregroundStyle(Color.accentColor).frame(width: 18)
+                }
+                .font(.callout)
+            }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -375,10 +513,7 @@ struct BlockSheet: View {
             .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
         }
 
-        if model.dryRun {
-            Text("Dry run is on: the block is saved, but Gmail is not changed.")
-                .font(.caption).foregroundStyle(.orange)
-        }
+        plan(address: p.address, domain: p.domain, matches: matches)
 
         HStack {
             Spacer()
