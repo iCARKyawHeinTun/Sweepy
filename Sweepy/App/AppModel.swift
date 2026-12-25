@@ -571,7 +571,8 @@ final class AppModel: ObservableObject, Identifiable {
 
     /// `step` is told which step is running (1 search, 2 check senders, 3 sent mail), how far
     /// along it all is (0 to 1), and for step 2 the count ("40 of 200"), for the Block window.
-    func blockPreview(fromHeader: String,
+    /// `including`: the emails you are blocking from; they count even if you rescued them before.
+    func blockPreview(fromHeader: String, including: Set<String> = [],
                       step: @escaping (Int, Double, String?) -> Void = { _, _, _ in }) async throws -> BlockPreview {
         guard let address = SenderParser.address(fromHeader: fromHeader) else {
             throw MailError.http(0, "This email has no readable sender address.")
@@ -587,7 +588,7 @@ final class AppModel: ObservableObject, Identifiable {
         // Fetching ahead would compete with these checks for Gmail's attention: stop it.
         gmail.prefetch([])
         step(1, 0.05, nil)
-        let domainMatches = try await cleaner.inboxMatches(for: searchRule) { done, total in
+        let domainMatches = try await cleaner.inboxMatches(for: searchRule, including: including) { done, total in
             guard total > 0 else { return }
             step(2, 0.1 + 0.8 * Double(done) / Double(total), "\(done) of \(total)")
         }

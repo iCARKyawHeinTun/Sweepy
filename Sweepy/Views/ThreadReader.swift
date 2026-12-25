@@ -8,12 +8,15 @@ struct ThreadReader: View {
     let thread: ThreadSummary
     @Binding var messages: [MessageDetail]
     var includeTrash = false
-    var onBlock: () -> Void
+    /// Nil hides Block (for example in Deleting soon, where the sender is already blocked).
+    var onBlock: (() -> Void)?
     var onReply: (MessageDetail) -> Void
     var onClose: () -> Void = {}
     /// Your labels on this conversation, shown under the subject.
     var labels: [UserLabel] = []
     var onRemoveLabel: ((String) -> Void)?
+    /// Show only this email of the conversation (Deleting soon acts on single emails).
+    var onlyMessageID: String? = nil
 
     @State private var shownID: String?
     @State private var loadImages = false
@@ -94,7 +97,9 @@ struct ThreadReader: View {
         }
         .task {
             do {
-                messages = try await model.gmail.messages(inThread: thread.id, version: thread.version, includeTrash: includeTrash)
+                let all = try await model.gmail.messages(inThread: thread.id, version: thread.version, includeTrash: includeTrash)
+                messages = onlyMessageID.map { id in all.filter { $0.id == id } } ?? all
+                if messages.isEmpty { throw ReaderError.gone }
                 shownID = messages.last?.id
                 error = nil
             } catch where error.isCancellation {
@@ -177,8 +182,10 @@ struct ThreadReader: View {
                         // Not selectable: selection would replace Sweepy's right-click menu.
                 }
                 .contextMenu {
-                    Button("Block \(message.fromAddress)…", action: onBlock)
-                    Divider()
+                    if let onBlock {
+                        Button("Block \(message.fromAddress)…", action: onBlock)
+                        Divider()
+                    }
                     if !message.fromName.isEmpty {
                         Button("Copy Name") { copy(message.fromName) }
                     }
@@ -222,8 +229,10 @@ struct ThreadReader: View {
                             Label("Reply", systemImage: "arrowshape.turn.up.left")
                         }
                         .help("Reply (⌘R)")
-                        Button(action: onBlock) { Label("Block", systemImage: "hand.raised") }
-                            .help("Block this sender (⇧⌘B)")
+                        if let onBlock {
+                            Button(action: onBlock) { Label("Block", systemImage: "hand.raised") }
+                                .help("Block this sender (⇧⌘B)")
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -318,4 +327,9 @@ struct MailWebView: NSViewRepresentable {
             decisionHandler(.cancel)
         }
     }
+}
+
+private enum ReaderError: LocalizedError {
+    case gone
+    var errorDescription: String? { "This email is no longer in Gmail." }
 }

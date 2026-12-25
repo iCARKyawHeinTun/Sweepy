@@ -319,6 +319,13 @@ final class GmailService: MailService {
             messageIDs: messages.map(\.id))
     }
 
+    /// One inbox conversation, for the list; nil if it is no longer in the inbox.
+    func inboxSummary(id: String) async throws -> ThreadSummary? {
+        guard let summary = try await threadSummary(id: id, labelId: GmailLabel.inbox),
+              summary.labelIds.contains(GmailLabel.inbox) else { return nil }
+        return summary
+    }
+
     /// The emails of a conversation, with their bodies. Trashed ones only when looking at Trash.
     /// Reuses an already opened conversation when Gmail's change marker (`version`) is the same.
     func messages(inThread id: String, version: String = "", includeTrash: Bool = false) async throws -> [MessageDetail] {

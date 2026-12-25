@@ -172,6 +172,39 @@ final class CleanerTests: XCTestCase {
         XCTAssertEqual(store.record("m1")?.status, .rescued)
     }
 
+    /// Blocking again from a rescued email moves that email; other rescued emails stay.
+    func testBlockingFromRescuedEmailMovesIt() async throws {
+        mail.deliver("m1", from: "deals@shop.com")
+        mail.deliver("m2", from: "deals@shop.com")
+        _ = try await cleaner.runCycle(dryRun: false)
+        try await cleaner.rescue(["m1", "m2"])
+        let rule = BlockRule(kind: .domain, value: "shop.com")
+
+        let skipped = try await cleaner.inboxMatches(for: rule)
+        XCTAssertEqual(skipped.map(\.id), [])
+        let matches = try await cleaner.inboxMatches(for: rule, including: ["m1"])
+        XCTAssertEqual(matches.map(\.id), ["m1"])
+
+        try await cleaner.catch(matches.map { ($0, rule) }, dryRun: false)
+        XCTAssertEqual(store.record("m1")?.status, .waiting)
+        XCTAssertEqual(mail.messages["m1"]?.labelIds.contains(GmailLabel.inbox), false)
+        XCTAssertEqual(store.record("m2")?.status, .rescued)
+        XCTAssertEqual(mail.messages["m2"]?.labelIds.contains(GmailLabel.inbox), true)
+    }
+
+    /// Unblocking puts waiting emails back; blocking again counts all of them, not one by one.
+    func testBlockingAgainAfterUnblockCountsAllReturnedEmails() async throws {
+        mail.deliver("m1", from: "deals@shop.com")
+        mail.deliver("m2", from: "deals@shop.com")
+        _ = try await cleaner.runCycle(dryRun: false)
+        try await cleaner.rescue(["m1", "m2"])  // what Unblock does with waiting emails
+        store.rules = []                         // the sender is unblocked
+
+        let rule = BlockRule(kind: .domain, value: "shop.com")
+        let matches = try await cleaner.inboxMatches(for: rule)
+        XCTAssertEqual(Set(matches.map(\.id)), ["m1", "m2"])
+    }
+
     func testEmailTrashedElsewhereIsLoggedAsDeleted() async throws {
         mail.deliver("m1", from: "deals@shop.com")
         _ = try await cleaner.runCycle(dryRun: false)

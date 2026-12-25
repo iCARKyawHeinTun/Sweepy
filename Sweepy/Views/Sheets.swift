@@ -288,6 +288,8 @@ struct BlockSheet: View {
     @Environment(\.dismiss) private var dismiss
     let fromHeader: String
     let displayName: String
+    /// The emails you are blocking from: they move even if you rescued them before.
+    var messageIDs: [String] = []
 
     enum Scope: Hashable { case address, domain }
 
@@ -346,7 +348,7 @@ struct BlockSheet: View {
         .frame(width: 500)
         .task(id: attempt) {
             do {
-                checked = try await model.blockPreview(fromHeader: fromHeader) { newStage, value, count in
+                checked = try await model.blockPreview(fromHeader: fromHeader, including: Set(messageIDs)) { newStage, value, count in
                     stage = newStage
                     progress = value
                     stageCount = count

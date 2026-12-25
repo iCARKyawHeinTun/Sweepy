@@ -129,7 +129,10 @@ public final class Cleaner {
         let time = now()
         var pending: [CaughtRecord] = []
         for (meta, rule) in items {
-            if let existing = store.record(meta.id), existing.status != .preview { continue }
+            // A rescued email comes back only when the user blocks from it again (the sweep
+            // never passes rescued emails here).
+            if let existing = store.record(meta.id), existing.status != .preview,
+               existing.status != .rescued { continue }
             if meta.labelIds.contains(GmailLabel.starred) { continue }
             let address = SenderParser.address(fromHeader: meta.fromHeader) ?? meta.fromHeader
             let record = CaughtRecord(
@@ -330,17 +333,24 @@ public final class Cleaner {
     }
 
     /// Inbox emails from senders that a rule matches (strict check), skipping starred and rescued.
+    /// Rescued emails count again if they are in `including` (the ones you are blocking from),
+    /// or if the rule that filtered them is gone (the sender was unblocked since, which put
+    /// them back in the inbox: blocking again is a new decision).
     /// `progress` is told (done, total) while the emails are read, for a progress bar.
-    public func inboxMatches(for rule: BlockRule,
+    public func inboxMatches(for rule: BlockRule, including: Set<String> = [],
                              progress: ((Int, Int) -> Void)? = nil) async throws -> [MessageMeta] {
         let matcher = SenderMatcher(rules: [rule])
         var ids: [String] = []
         for query in GmailQuery.inboxSearches(for: [rule]) {
             ids += try await mail.listMessageIDs(query: query, labelIds: [])
         }
+        let liveRules = Set(store.rules.map(\.id))
         ids = ids.filter { id in
             guard let existing = store.record(id) else { return true }
-            return existing.status == .preview
+            if existing.status == .preview { return true }
+            guard existing.status == .rescued else { return false }
+            let ruleGone = existing.ruleID.map { !liveRules.contains($0) } ?? true
+            return including.contains(id) || ruleGone
         }
         let metas = try await metadata(for: ids, parallel: 5, progress: progress)
         return metas.filter {

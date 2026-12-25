@@ -115,7 +115,14 @@ struct DeletingSoonView: View {
     /// Remembered, so the view you like stays chosen.
     @AppStorage("deletingSoonGrouping") private var grouping: Grouping = .day
     @State private var folds = FoldState()
+    @State private var openMessages: [MessageDetail] = []
     private var timer: HoldTimer { model.holdTimer }
+
+    /// One email selected: it opens on the right, without changing anything in Gmail.
+    private var opened: CaughtRecord? {
+        guard selection.count == 1, let id = selection.first else { return nil }
+        return waiting.first { $0.messageId == id }
+    }
 
     /// By day: open. By sender: closed, so each sender is one line.
     private var openByDefault: Bool { grouping != .sender }
@@ -188,6 +195,80 @@ struct DeletingSoonView: View {
     }
 
     var body: some View {
+        HSplitView {
+            listPane
+                .frame(minWidth: 380, idealWidth: 460, maxWidth: opened == nil ? .infinity : 620)
+            if let record = opened {
+                readerPane(record)
+                    .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search waiting emails")
+        .toolbar {
+            ToolbarItem {
+                Button { Task { await model.rescue(Array(selection)); selection = [] } } label: {
+                    Label("Rescue", systemImage: "arrow.uturn.backward")
+                }
+                .help("Move the selected emails back to the inbox")
+                .disabled(selection.isEmpty)
+            }
+        }
+        .navigationTitle("Deleting soon")
+        .onAppear {
+            // Opening this screen counts as having looked at what was caught.
+            onlySince = model.reviewSince
+            model.reviewSince = nil
+            model.markCaughtSeen()
+        }
+    }
+
+    /// The email as it arrived, with a bar saying when it moves to Trash and a Rescue button.
+    /// Reading it here does not mark it as read in Gmail.
+    private func readerPane(_ record: CaughtRecord) -> some View {
+        let summary = ThreadSummary(id: record.threadId, fromName: record.fromName,
+                                    fromAddress: record.fromAddress, fromHeader: record.fromAddress,
+                                    toHeader: "", labelIds: [], subject: record.subject,
+                                    snippet: record.gist, date: record.receivedAt, unread: false,
+                                    starred: false, messageCount: 1, messageIDs: [record.messageId])
+        let deadline = timer.deadline(enteredAt: record.enteredAt)
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "clock")
+                if record.status == .preview {
+                    Text("Dry run: this email would be filtered. Nothing was changed in Gmail.")
+                } else if deadline > Date() {
+                    Text("Waiting in Deleting soon. Moves to Trash \(deadline, style: .relative) from now.")
+                } else {
+                    Text("Waiting in Deleting soon. Moves to Trash at the next check.")
+                }
+                Spacer()
+                if record.status != .preview {
+                    Button {
+                        Task { await model.rescue([record.messageId]); selection = [] }
+                    } label: {
+                        Label("Rescue", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .help("Move back to the inbox; it will never be filtered again")
+                }
+            }
+            .font(.callout)
+            .lineLimit(2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.orange.opacity(0.12))
+            Divider()
+            ThreadReader(thread: summary, messages: $openMessages,
+                         onBlock: nil,
+                         onReply: { model.compose = .reply($0) },
+                         onClose: { selection = [] },
+                         onlyMessageID: record.messageId)
+                .id(record.messageId)
+        }
+    }
+
+    private var listPane: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -236,30 +317,13 @@ struct DeletingSoonView: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Search waiting emails")
-        .toolbar {
-            ToolbarItem {
-                Button { Task { await model.rescue(Array(selection)); selection = [] } } label: {
-                    Label("Rescue", systemImage: "arrow.uturn.backward")
-                }
-                .help("Move the selected emails back to the inbox")
-                .disabled(selection.isEmpty)
-            }
-        }
-        .navigationTitle("Deleting soon")
-        .onAppear {
-            // Opening this screen counts as having looked at what was caught.
-            onlySince = model.reviewSince
-            model.reviewSince = nil
-            model.markCaughtSeen()
-        }
     }
 
     private var header: some View {
         let real = waiting.filter { $0.status != .preview }
         let previews = waiting.count - real.count
         let next = real.map { timer.deadline(enteredAt: $0.enteredAt) }.min()
-        return HStack(alignment: .center, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(real.count == 1 ? "1 email waiting" : "\(real.count) emails waiting")
                     .font(.headline)
@@ -278,15 +342,19 @@ struct DeletingSoonView: View {
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
-            Spacer()
-            foldButtons(ids: groups.map(key)) { folds.setAll($0, expanded: $1) }
-            Picker("Group", selection: $grouping) {
-                ForEach(Grouping.allCases) { Text($0.rawValue).tag($0) }
+            // Own row, so the three choices always have room and never cover the buttons.
+            HStack(spacing: 12) {
+                Picker("Group", selection: $grouping) {
+                    ForEach(Grouping.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer()
+                foldButtons(ids: groups.map(key)) { folds.setAll($0, expanded: $1) }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 200)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }

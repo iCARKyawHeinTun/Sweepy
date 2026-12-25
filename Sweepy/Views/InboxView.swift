@@ -1,9 +1,12 @@
 import SwiftUI
+import SwiftData
 import SweepyCore
 
-/// The parts of the inbox: new (unread from the last 7 days), older unread mail,
-/// read mail from the last 7 days, and older read mail.
+/// The parts of the inbox: emails you rescued from Deleting soon (shown only when there are
+/// some), new (unread from the last 7 days), older unread mail, read mail from the last
+/// 7 days, and older read mail.
 enum InboxPart: String, CaseIterable, Identifiable {
+    case rescued = "Rescued"
     case new = "New"
     case unread = "Unread"
     case week = "This week"
@@ -30,7 +33,12 @@ final class MailboxModel: ObservableObject {
     @Published var error: String?
     @Published var nextPage: String?
     /// Inbox parts that are open. New starts open; the others start closed at every launch.
-    @Published var openParts: Set<InboxPart> = [.new]
+    @Published var openParts: Set<InboxPart> = [.new, .rescued]
+    /// Conversations with an email you rescued from Deleting soon in the last 7 days
+    /// (set by the view from the Log before each load).
+    var rescued = Set<ThreadSummary.ID>()
+    /// Rescued emails that are in the list only because of that (too old to be loaded otherwise).
+    private var rescuedOnly = Set<ThreadSummary.ID>()
     private var loadedSearch = ""
     private var loadedOnce = false
     /// Next batch of the Unread part's own search (older unread inbox emails), if any.
@@ -78,6 +86,7 @@ final class MailboxModel: ObservableObject {
     private var keptNew = Set<ThreadSummary.ID>()
 
     func part(for thread: ThreadSummary) -> InboxPart {
+        if rescued.contains(thread.id) { return .rescued }
         let byDate = InboxPart.forRead(thread.date)
         guard thread.unread || keptNew.contains(thread.id) else { return byDate }
         // Unread: New if it arrived this week, else the Unread part (so "Load more" never
@@ -134,7 +143,8 @@ final class MailboxModel: ObservableObject {
                 // below has checked them, so that part doesn't vanish and come back.
                 let fresh = Set(page.threads.map(\.id))
                 let keep = threads.filter {
-                    !fresh.contains($0.id) && $0.unread && InboxPart.forRead($0.date) == .older
+                    !fresh.contains($0.id)
+                        && (($0.unread && InboxPart.forRead($0.date) == .older) || rescued.contains($0.id))
                 }
                 threads = page.threads + keep
                 unreadOnly = Set(keep.map(\.id))
@@ -148,7 +158,10 @@ final class MailboxModel: ObservableObject {
             // Read emails leave New now, except the one still open.
             keptNew = keptNew.filter { $0 == selection }
             error = nil
-            if usesParts { try await loadUnread(gmail) }
+            if usesParts {
+                try await loadUnread(gmail)
+                try await loadRescued(gmail)
+            }
             if let selection, !threads.contains(where: { $0.id == selection }) { self.selection = nil }
             saveList()
         } catch where error.isCancellation {
@@ -191,6 +204,22 @@ final class MailboxModel: ObservableObject {
         unreadOnly = unreadOnly.filter { found.contains($0) || $0 == selection }
         merge(page.threads)
         unreadNext = page.next
+    }
+
+    /// Adds rescued emails that are not in the list yet (an old email can be rescued), and
+    /// drops the ones that were only here for Rescued once their 7 days are over.
+    private func loadRescued(_ gmail: GmailService) async throws {
+        threads.removeAll { rescuedOnly.contains($0.id) && !rescued.contains($0.id) && $0.id != selection }
+        rescuedOnly = rescuedOnly.filter { rescued.contains($0) || $0 == selection }
+        let known = Set(threads.map(\.id))
+        for id in rescued.subtracting(known).prefix(50) {
+            // Nil if it left the inbox since (archived or moved to Trash).
+            if let summary = try await gmail.inboxSummary(id: id) {
+                threads.append(summary)
+                rescuedOnly.insert(id)
+            }
+        }
+        threads.sort { $0.date > $1.date }
     }
 
     func loadMoreUnread(_ gmail: GmailService) async {
@@ -249,6 +278,15 @@ struct MailboxView: View {
     @State private var newLabelFor: ThreadSummary?
     /// Watched so the list redraws as soon as the setting changes.
     @AppStorage(MailboxModel.splitKey) private var splitInbox = true
+    /// Emails rescued from Deleting soon, for the inbox's Rescued part.
+    @Query(filter: #Predicate<CaughtEntity> { $0.statusRaw == "rescued" }) private var rescuedRecords: [CaughtEntity]
+
+    /// Conversations with an email rescued in the last 7 days.
+    private var recentlyRescued: Set<String> {
+        guard mailbox.isInbox else { return [] }
+        let since = Date().addingTimeInterval(-7 * 86_400)
+        return Set(rescuedRecords.filter { $0.statusChangedAt > since }.map(\.threadId))
+    }
 
     init(box: MailboxModel) {
         self.box = box
@@ -274,7 +312,7 @@ struct MailboxView: View {
         .toolbar { toolbar }
         .navigationTitle(mailbox.name)
         .sheet(item: $blockTarget) { thread in
-            BlockSheet(fromHeader: thread.fromHeader, displayName: thread.fromName)
+            BlockSheet(fromHeader: thread.fromHeader, displayName: thread.fromName, messageIDs: thread.messageIDs)
         }
         .sheet(item: $newLabelFor) { thread in
             NewLabelSheet { label in
@@ -293,6 +331,7 @@ struct MailboxView: View {
     }
 
     private func reload() async {
+        box.rescued = recentlyRescued
         await box.reload(model.gmail)
         if mailbox.isInbox && box.error == nil { model.hiddenMessageIDs.removeAll() }
         prefetchTop()
